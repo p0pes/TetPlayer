@@ -17,6 +17,7 @@ import {
 import { Playlist, Album } from "../../types";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { DownloadsService } from "../../services/downloads";
+import { NetworkService } from "../../services/network";
 
 export type CollectionContextItem =
   | { kind: "playlist"; playlist: Playlist; isPinned: boolean }
@@ -70,6 +71,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
   const closeTimerRef = useRef<number | null>(null);
   const isClosingRef = useRef(false);
   const [isClosing, setIsClosing] = useState(false);
+  const [hasImgError, setHasImgError] = useState(false);
   const [downloadState, setDownloadState] = useState(() => ({
     isDownloading: false,
     isDownloaded: false,
@@ -86,6 +88,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
       }
       isClosingRef.current = false;
       setIsClosing(false);
+      setHasImgError(false);
     }
   }, [isOpen, item, position?.x, position?.y]);
 
@@ -167,11 +170,11 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
   const album = !isPlaylist ? item.album : null;
   const isVllm = playlist?.id === "VLLM";
 
-  // Dimensões dinâmicas para clamp na viewport
+  // Dimensões dinâmicas para clamp na viewport sem cortar topo ou base
   const menuWidth = 240;
-  const menuHeight = isPlaylist ? (isVllm ? 280 : 360) : 320;
-  const safeX = Math.min(position.x, window.innerWidth - menuWidth - 16);
-  const safeY = Math.min(position.y, window.innerHeight - menuHeight - 16);
+  const menuHeight = isPlaylist ? (isVllm ? 280 : 380) : 340;
+  const safeX = Math.max(12, Math.min(position.x, window.innerWidth - menuWidth - 16));
+  const safeY = Math.max(12, Math.min(position.y, window.innerHeight - menuHeight - 16));
 
   function showToast(msg: string) {
     window.dispatchEvent(
@@ -189,7 +192,11 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
 
   function handleQueueAction() {
     onAddToQueue(item!);
-    showToast(isPlaylist ? "Playlist adicionada à fila!" : "Álbum adicionado à fila!");
+    if (NetworkService.isOnline() || downloadState.isAvailableOffline) {
+      showToast(isPlaylist ? "Playlist adicionada à fila!" : "Álbum adicionado à fila!");
+    } else {
+      handleClose();
+    }
   }
 
   function handleDownloadAction() {
@@ -260,18 +267,19 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
         role="menu"
         aria-label={`Ações para ${title}`}
         style={{
-          top: `${Math.max(10, safeY)}px`,
-          left: `${Math.max(10, safeX)}px`,
+          top: `${safeY}px`,
+          left: `${safeX}px`,
         }}
-        className={`fixed z-50 w-60 bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none ${isClosing ? "animate-modal-out" : "animate-modal-in"}`}
+        className={`fixed z-50 w-60 max-h-[calc(100vh-24px)] overflow-y-auto overscroll-contain bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none ${isClosing ? "animate-modal-out" : "animate-modal-in"}`}
       >
         {/* Cabeçalho do Menu com Miniatura e Título */}
         <div className="flex items-center gap-2.5 px-2.5 py-2 border-b border-[#212638] mb-1">
           <div className="w-8 h-8 rounded-lg bg-[#181b28] overflow-hidden shrink-0 border border-[#2c3248] flex items-center justify-center">
-            {artworkUrl ? (
+            {artworkUrl && !hasImgError ? (
               <img
                 src={upgradeArtworkQuality(artworkUrl, undefined, "thumb")}
                 alt={title}
+                onError={() => setHasImgError(true)}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
               />

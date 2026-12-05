@@ -165,8 +165,13 @@ export function useLyrics({
   const [parsedLyrics, setParsedLyrics] = useState<LyricLine[]>([]);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [lyricsError, setLyricsError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [activeLyricIndex, setActiveLyricIndex] = useState<number>(-1);
   const [isUserScrolledAway, setIsUserScrolledAway] = useState(false);
+
+  const retryLyrics = useCallback(() => {
+    setRetryCount((c) => c + 1);
+  }, []);
 
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLDivElement>(null);
@@ -188,7 +193,7 @@ export function useLyrics({
     }
 
     const trackId = currentTrack.id;
-    const cached = getCachedLyrics(trackId);
+    const cached = retryCount === 0 ? getCachedLyrics(trackId) : null;
     if (cached) {
       setLyricsData(cached);
       if (cached.synced) {
@@ -235,7 +240,7 @@ export function useLyrics({
     return () => {
       isMounted = false;
     };
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, retryCount]);
 
   // Sincronização da Linha Ativa das Letras
   useEffect(() => {
@@ -468,5 +473,6 @@ export function useLyrics({
     handleLyricsContainerScroll,
     handleRecenterLyrics,
     handleLyricClick,
+    retryLyrics,
   };
 }

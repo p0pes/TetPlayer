@@ -283,6 +283,7 @@ function AppContent({
     return LocalCacheService.getCachedPlaylists() || [];
   });
   const [isLoadingPlaylists, setIsLoadingPlaylists] = useState(false);
+  const [playlistsError, setPlaylistsError] = useState<string | null>(null);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const selectedPlaylistRef = useRef<Playlist | null>(null);
   const { isOnline } = useNetworkStatus();
@@ -291,6 +292,7 @@ function AppContent({
   selectedPlaylistRef.current = selectedPlaylist;
   const [playlistTracks, setPlaylistTracks] = useState<Track[]>([]);
   const [isLoadingPlaylistTracks, setIsLoadingPlaylistTracks] = useState(false);
+  const [playlistTracksError, setPlaylistTracksError] = useState<string | null>(null);
 
   // Álbuns & Biblioteca (com Cache Local Stale-While-Revalidate)
   const [albums, setAlbums] = useState<Album[]>(() => {
@@ -321,11 +323,13 @@ function AppContent({
   selectedAlbumRef.current = selectedAlbum;
   const [albumDetail, setAlbumDetail] = useState<AlbumDetail | null>(null);
   const [isLoadingAlbumDetail, setIsLoadingAlbumDetail] = useState(false);
+  const [albumDetailError, setAlbumDetailError] = useState<string | null>(null);
 
   // Artista & Perfil Dedicado (com Cache Local Stale-While-Revalidate)
   const [selectedArtist, setSelectedArtist] = useState<{ id?: string; name: string } | null>(null);
   const [artistDetail, setArtistDetail] = useState<ArtistDetail | null>(null);
   const [isLoadingArtistDetail, setIsLoadingArtistDetail] = useState(false);
+  const [artistDetailError, setArtistDetailError] = useState<string | null>(null);
 
   // Controle de posição de rolagem prévia da biblioteca e proteção contra Race Conditions
   const libraryScrollPosRef = useRef<number>(0);
@@ -343,6 +347,7 @@ function AppContent({
   const [searchAlbums, setSearchAlbums] = useState<Album[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   // Coleção Fixada (Playlists + Álbuns unificados na ordem customizada do usuário)
   const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>(() => {
@@ -477,6 +482,7 @@ function AppContent({
   const loadPlaylists = useCallback(async () => {
     syncPlaylistHistory();
     setIsLoadingPlaylists(true);
+    setPlaylistsError(null);
     try {
       const res = await invoke<Playlist[]>("get_user_playlists");
       if (res && res.length > 1) {
@@ -491,6 +497,7 @@ function AppContent({
       }
     } catch (err) {
       console.warn("Falha ao carregar playlists da rede, mantendo cache local:", err);
+      setPlaylistsError(humanizeApiError(err, "Não foi possível carregar suas playlists."));
     } finally {
       setIsLoadingPlaylists(false);
     }
@@ -585,6 +592,7 @@ function AppContent({
     }
 
     setIsLoadingPlaylistTracks(true);
+    setPlaylistTracksError(null);
     setErrorMessage(null);
 
     try {
@@ -605,7 +613,9 @@ function AppContent({
         if (cachedTracks && cachedTracks.length > 0) {
           console.warn("Falha ao revalidar playlist pela rede, mantendo cache local offline:", err);
         } else {
-          setErrorMessage(`Erro ao carregar músicas da playlist: ${String(err)}`);
+          const msg = humanizeApiError(err, "Erro ao carregar músicas da playlist.");
+          setPlaylistTracksError(msg);
+          setErrorMessage(msg);
         }
       }
     } finally {
@@ -669,6 +679,7 @@ function AppContent({
     }
 
     setIsLoadingAlbumDetail(true);
+    setAlbumDetailError(null);
     setErrorMessage(null);
 
     try {
@@ -699,7 +710,9 @@ function AppContent({
         if (cachedDetail) {
           console.warn("Falha ao revalidar álbum pela rede, mantendo cache local offline:", err);
         } else {
-          setErrorMessage(`Erro ao carregar detalhes do álbum: ${String(err)}`);
+          const msg = humanizeApiError(err, "Erro ao carregar detalhes do álbum.");
+          setAlbumDetailError(msg);
+          setErrorMessage(msg);
         }
       }
     } finally {
@@ -791,6 +804,7 @@ function AppContent({
       }
 
       setIsLoadingArtistDetail(true);
+      setArtistDetailError(null);
       setErrorMessage(null);
 
       try {
@@ -809,7 +823,9 @@ function AppContent({
           if (cached) {
             console.warn("Falha ao revalidar artista pela rede, mantendo cache local offline:", err);
           } else {
-            setErrorMessage(`Erro ao carregar informações do artista: ${String(err)}`);
+            const msg = humanizeApiError(err, "Erro ao carregar informações do artista.");
+            setArtistDetailError(msg);
+            setErrorMessage(msg);
           }
         }
       } finally {
@@ -1262,6 +1278,7 @@ function AppContent({
     const reqId = ++searchRequestIdRef.current;
     setIsSearching(true);
     setHasSearched(true);
+    setSearchError(null);
     setActiveTab("search");
     setErrorMessage(null);
 
@@ -1326,7 +1343,9 @@ function AppContent({
       setSearchAlbums(albumsResult);
     } catch (err) {
       if (searchRequestIdRef.current === reqId) {
-        setErrorMessage(`Erro na busca: ${String(err)}`);
+        const msg = humanizeApiError(err, "Erro ao realizar a busca no YouTube Music.");
+        setSearchError(msg);
+        setErrorMessage(msg);
       }
     } finally {
       if (searchRequestIdRef.current === reqId) {
@@ -2038,7 +2057,7 @@ function AppContent({
                 const scrolled = top > 120;
                 setIsHeaderScrolled((prev) => (prev !== scrolled ? scrolled : prev));
               }}
-              className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar block"
+              className="flex-1 overflow-y-auto p-6 space-y-6 block"
             >
               <div
                 key={
@@ -2080,6 +2099,8 @@ function AppContent({
                         onPlayAlbumQuick={handlePlayAlbumQuick}
                         pinnedAlbumIds={pinnedPlaylistIds}
                         onTogglePinAlbum={handleTogglePinPlaylist}
+                        error={artistDetailError}
+                        onRetry={() => handleSelectArtist(selectedArtist)}
                       />
                     ) : selectedPlaylist ? (
                       <PlaylistDetailView
@@ -2120,6 +2141,8 @@ function AppContent({
                         }
                         onTogglePlayPause={togglePlayPause}
                         scrollRef={mainScrollRef}
+                        error={playlistTracksError}
+                        onRetry={() => handleSelectPlaylist(selectedPlaylist)}
                       />
                     ) : selectedAlbum ? (
                       <AlbumDetailView
@@ -2137,6 +2160,8 @@ function AppContent({
                         onPlayAlbumQuick={handlePlayAlbumQuick}
                         pinnedAlbumIds={pinnedPlaylistIds}
                         onTogglePinAlbum={handleTogglePinPlaylist}
+                        error={albumDetailError}
+                        onRetry={() => handleSelectAlbum(selectedAlbum)}
                       />
                     ) : (
                       <div className="space-y-6">
@@ -2200,7 +2225,7 @@ function AppContent({
                           <div className="flex items-center gap-2 flex-wrap">
                             {/* Busca Retrátil por Ícone (6.2.C.2) */}
                             {isLibrarySearchOpen || librarySearchQuery ? (
-                              <div className="relative flex-1 sm:flex-initial sm:w-52 animate-in fade-in duration-150">
+                              <div className="relative flex-1 sm:flex-initial sm:w-52 animate-view-fade">
                                 <Search className="w-3.5 h-3.5 text-[#63697e] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                                 <input
                                   ref={librarySearchInputRef}
@@ -2296,7 +2321,7 @@ function AppContent({
                                 <div
                                   role="listbox"
                                   aria-label="Opções de ordenação da biblioteca"
-                                  className="absolute right-0 top-full mt-1.5 z-50 min-w-[205px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-in fade-in zoom-in-95 duration-100"
+                                  className="absolute right-0 top-full mt-1.5 z-50 min-w-[205px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-modal-in"
                                 >
                                   {(
                                     [
@@ -2422,6 +2447,8 @@ function AppContent({
                             searchQuery={librarySearchQuery}
                             sortBy={librarySortBy}
                             density={libraryDensity}
+                            playlistsError={playlistsError}
+                            onRetryPlaylists={loadPlaylists}
                           />
                         ) : librarySection === "playlists" ? (
                           <PlaylistGridView
@@ -2440,6 +2467,8 @@ function AppContent({
                             sortBy={librarySortBy}
                             density={libraryDensity}
                             hideHeader={true}
+                            error={playlistsError}
+                            onRetry={loadPlaylists}
                           />
                         ) : (
                           <AlbumGridView
@@ -2493,6 +2522,8 @@ function AppContent({
                     onTogglePlayPause={togglePlayPause}
                     scrollRef={mainScrollRef}
                     hasSearched={hasSearched}
+                    error={searchError}
+                    onRetry={() => handleSearch()}
                   />
                 )}
 
@@ -2625,7 +2656,7 @@ function AppContent({
 
       {/* Toast Feedback de Manipulação de Playlist */}
       {playlistToast && (
-        <div className="fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#12141f] border border-[var(--accent)] text-white text-xs font-semibold shadow-2xl shadow-[var(--accent-glow)] animate-in fade-in slide-in-from-bottom-3 duration-200">
+        <div className="fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#12141f] border border-[var(--accent)] text-white text-xs font-semibold shadow-2xl shadow-[var(--accent-glow)] animate-view-fade">
           <div className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
           <span>{playlistToast}</span>
         </div>

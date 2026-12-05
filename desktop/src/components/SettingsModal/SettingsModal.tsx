@@ -30,6 +30,7 @@ import {
   FolderOpen,
   Wifi,
   WifiOff,
+  AlertCircle,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NetworkService, useNetworkStatus } from "../../services/network";
@@ -86,13 +87,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { isSimulatedOffline } = useNetworkStatus();
 
   // Estados reativos do Auto-Update Manual nas Configurações (Item 4.10)
-  const [manualUpdateState, setManualUpdateState] = useState<"idle" | "checking" | "upToDate" | "available">("idle");
+  const [manualUpdateState, setManualUpdateState] = useState<"idle" | "checking" | "upToDate" | "available" | "error">("idle");
+  const [manualUpdateError, setManualUpdateError] = useState<string | null>(null);
   const [manualUpdateInfo, setManualUpdateInfo] = useState<UpdateInfo | null>(null);
   const [lastCheckedTime, setLastCheckedTime] = useState<string | null>(null);
   const [inAppProgress, setInAppProgress] = useState<UpdateProgress | null>(null);
   const [appStoragePath, setAppStoragePath] = useState<string>("");
+  const [hasAvatarError, setHasAvatarError] = useState(false);
+  const [hoveredVisualizerStyle, setHoveredVisualizerStyle] = useState<VisualizerStyle | null>(null);
   const cacheSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backdropMouseDownRef = useRef(false);
+
+  useEffect(() => {
+    setHasAvatarError(false);
+  }, [auth?.avatar_url]);
 
   const isInAppUpdating =
     inAppProgress?.status === "downloading" ||
@@ -130,6 +138,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleManualCheckUpdates = useCallback(async () => {
     setManualUpdateState("checking");
+    setManualUpdateError(null);
     try {
       const info = await checkForAppUpdates();
       setLastCheckedTime(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
@@ -140,7 +149,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setManualUpdateState("upToDate");
       }
     } catch {
-      setManualUpdateState("upToDate");
+      setManualUpdateError("Não foi possível verificar atualizações. Verifique sua conexão com a internet.");
+      setManualUpdateState("error");
     }
   }, []);
 
@@ -220,7 +230,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         backdropMouseDownRef.current = false;
       }}
     >
-      <div className={`w-full max-w-2xl h-[580px] bg-[#0d0f17] border border-[#232838] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-white cursor-default ${modalClassName}`}>
+      <div className={`w-full max-w-2xl h-[580px] max-h-[90vh] bg-[#0d0f17] border border-[#232838] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-white cursor-default ${modalClassName}`}>
         {/* Cabeçalho do Modal */}
         <div className="h-14 px-6 border-b border-[#1f2434] flex items-center justify-between shrink-0 bg-[#111420]/80">
           <div className="flex items-center gap-2.5">
@@ -319,7 +329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ABA 1: ÁUDIO & REPRODUÇÃO                                      */}
             {/* ============================================================== */}
             {activeTab === "audio" && (
-              <div className="space-y-6 animate-in fade-in duration-150">
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Sliders className="w-4 h-4 text-[var(--accent-text)]" />
@@ -459,7 +469,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ABA 2: APARÊNCIA & EFEITOS VISUAIS                             */}
             {/* ============================================================== */}
             {activeTab === "appearance" && (
-              <div className="space-y-6 animate-in fade-in duration-150">
+              <div className="space-y-6">
                 {/* Item 3.2: Temas de Cores Customizáveis (Accent Themes) */}
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
@@ -679,12 +689,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       { id: "blocks", label: "Blocos Hi-Fi", desc: "LEDs segmentados estilo receiver vintage" },
                       { id: "gradient", label: "Gradiente Neon", desc: "Transição vibrante de cores aurora" },
                       { id: "pulse", label: "Pulso Central", desc: "Expansão simétrica a partir do centro" },
-                    ].map((item) => (
+                    ].map((item) => {
+                      const styleId = item.id as VisualizerStyle;
+                      const isPreviewActive =
+                        settings.visualizerStyle === styleId || hoveredVisualizerStyle === styleId;
+                      return (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => updateSetting("visualizerStyle", item.id as VisualizerStyle)}
-                        className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex flex-col justify-between overflow-hidden group ${
+                        onClick={() => updateSetting("visualizerStyle", styleId)}
+                        onMouseEnter={() => setHoveredVisualizerStyle(styleId)}
+                        onMouseLeave={() =>
+                          setHoveredVisualizerStyle((cur) => (cur === styleId ? null : cur))
+                        }
+                        className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex flex-col justify-between overflow-hidden group ${
                           settings.visualizerStyle === item.id
                             ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-white shadow-sm"
                             : "bg-[#141724] border-[#202534] text-[#8c91a4] hover:text-white"
@@ -699,10 +717,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </p>
                         </div>
                         <div className="mt-3 pt-2.5 border-t border-white/5 flex items-center justify-center w-full min-h-[22px]">
-                          <SpectrumVisualizer isPlaying={true} variant="mini" style={item.id as VisualizerStyle} />
+                          <SpectrumVisualizer isPlaying={isPreviewActive} variant="mini" style={styleId} />
                         </div>
                       </button>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -736,7 +755,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ABA 3: SISTEMA & ATALHOS GLOBAIS                               */}
             {/* ============================================================== */}
             {activeTab === "system" && (
-              <div className="space-y-6 animate-in fade-in duration-150">
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <Monitor className="w-4 h-4 text-[var(--accent-text)]" />
@@ -822,7 +841,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ABA 4: CONTA GOOGLE & ARMAZENAMENTO (Item 4.9)                 */}
             {/* ============================================================== */}
             {activeTab === "storage" && (
-              <div className="space-y-6 animate-in fade-in duration-150">
+              <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-bold text-white flex items-center gap-2">
                     <ShieldCheck className="w-4 h-4 text-[var(--accent-text)]" />
@@ -834,10 +853,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div className="mt-3 p-4 rounded-xl bg-[#141724] border border-[#202534] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div className="flex items-center gap-3.5">
-                      {auth?.is_authenticated && auth.avatar_url ? (
+                      {auth?.is_authenticated && auth.avatar_url && !hasAvatarError ? (
                         <img
                           src={auth.avatar_url}
                           alt="Avatar Google"
+                          referrerPolicy="no-referrer"
+                          onError={() => setHasAvatarError(true)}
                           className="w-11 h-11 rounded-full border border-emerald-500/50 object-cover shadow-md shadow-emerald-950/40"
                         />
                       ) : (
@@ -936,7 +957,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {cacheClearSuccess && (
-                    <div className="mt-2.5 p-2 rounded-lg bg-emerald-950/70 border border-emerald-800/60 text-emerald-300 text-xs flex items-center gap-2 animate-in fade-in">
+                    <div className="mt-2.5 p-2 rounded-lg bg-emerald-950/70 border border-emerald-800/60 text-emerald-300 text-xs flex items-center gap-2 animate-view-fade">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Cache limpo com sucesso! As próximas listas serão recarregadas sob demanda.</span>
                     </div>
@@ -1023,7 +1044,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* ABA 5: SOBRE & ATUALIZAÇÕES DO TETPLAYER (Item 4.10)           */}
             {/* ============================================================== */}
             {activeTab === "about" && (
-              <div className="space-y-5 flex flex-col items-center justify-center text-center py-2 animate-in fade-in duration-150">
+              <div className="space-y-5 flex flex-col items-center justify-center text-center py-2">
                 <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[var(--accent)] via-[var(--accent-hover)] to-[var(--accent-glow)] flex items-center justify-center shadow-[0_0_25px_var(--accent-glow)] ring-1 ring-white/10">
                   <Music2 className="w-8 h-8 text-white" />
                 </div>
@@ -1094,6 +1115,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   )}
 
+                  {manualUpdateState === "error" && (
+                    <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-1">
+                      <div className="flex items-center gap-2 text-xs text-rose-400">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{manualUpdateError || "Falha ao verificar atualizações."}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleManualCheckUpdates}
+                        className="text-xs text-white bg-white/10 hover:bg-white/15 px-3 py-1.5 rounded-lg font-medium transition-colors cursor-pointer shrink-0"
+                      >
+                        Tentar novamente
+                      </button>
+                    </div>
+                  )}
+
                   {manualUpdateState === "available" && manualUpdateInfo && (
                     <div className="space-y-3 pt-1">
                       <div className="flex items-center justify-between">
@@ -1109,7 +1146,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
 
                       {manualUpdateInfo.releaseNotes && (
-                        <div className="bg-black/30 border border-white/5 rounded-lg p-2.5 text-[11px] text-zinc-300 max-h-20 overflow-y-auto custom-scrollbar">
+                        <div className="bg-black/30 border border-white/5 rounded-lg p-2.5 text-[11px] text-zinc-300 max-h-20 overflow-y-auto">
                           {manualUpdateInfo.releaseNotes}
                         </div>
                       )}

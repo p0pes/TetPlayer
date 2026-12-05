@@ -208,7 +208,7 @@ export const AlbumGridView = React.memo(function AlbumGridView({
                 <div
                   role="listbox"
                   aria-label="Opções de ordenação de álbuns"
-                  className="absolute right-0 top-full mt-1.5 z-50 min-w-[195px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-in fade-in zoom-in-95 duration-100"
+                  className="absolute right-0 top-full mt-1.5 z-50 min-w-[195px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-modal-in"
                 >
                   {sortOptions.map((opt) => {
                     const isSelected = sortBy === opt.value;

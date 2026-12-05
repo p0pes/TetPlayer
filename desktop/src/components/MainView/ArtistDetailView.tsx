@@ -19,6 +19,8 @@ import {
   Disc3,
   Heart,
   CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { Album, ArtistDetail, Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
@@ -317,6 +319,8 @@ interface ArtistDetailViewProps {
   onPlayAlbumQuick?: (album: Album, e: React.MouseEvent) => void;
   pinnedAlbumIds?: string[];
   onTogglePinAlbum?: (albumId: string, e: React.MouseEvent) => void;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const ArtistDetailView = React.memo(function ArtistDetailView({
@@ -335,6 +339,8 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   onPlayAlbumQuick,
   pinnedAlbumIds = [],
   onTogglePinAlbum,
+  error,
+  onRetry,
 }: ArtistDetailViewProps) {
   const [hasImageError, setHasImageError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -515,7 +521,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200">
+    <div className="space-y-6 animate-view-fade">
       {/* Header Cinematográfico do Artista */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#151824] to-[#0e1017] p-6 sm:p-8 border border-[var(--accent-border)] shadow-2xl">
         {/* Glow dinâmico de fundo */}
@@ -617,7 +623,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                   onClick={handlePlayAllClick}
                   disabled={isLoading || tracks.length === 0}
                   aria-label={
-                    isCurrentArtistPlaying && isPlaying
+                    isCurrentArtistPlaying && isPlaying && !searchFilter.trim()
                       ? "Pausar reprodução do artista"
                       : "Reproduzir músicas do artista"
                   }
@@ -717,7 +723,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                       <div
                         role="listbox"
                         aria-label="Ordenar faixas do artista"
-                        className="absolute right-0 top-full mt-1.5 w-52 rounded-xl bg-[#161925]/95 backdrop-blur-xl border border-white/10 shadow-2xl py-1.5 z-50 animate-in fade-in zoom-in-95 duration-150"
+                        className="absolute right-0 top-full mt-1.5 w-52 rounded-xl bg-[#161925]/95 backdrop-blur-xl border border-white/10 shadow-2xl py-1.5 z-50 animate-modal-in"
                       >
                         {sortOptions.map((option) => {
                           const isSelected = sortBy === option.value;
@@ -771,6 +777,22 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
             <span className="text-xs font-medium">
               Carregando perfil e músicas de {displayName}...
             </span>
+          </div>
+        ) : error && tracks.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-center text-[#71778c] animate-view-fade">
+            <AlertCircle className="w-8 h-8 text-rose-400" />
+            <p className="text-sm font-semibold text-white">Erro ao carregar artista</p>
+            <p className="text-xs text-[#8c91a4] max-w-sm">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            )}
           </div>
         ) : tracks.length === 0 ? (
           <div className="py-12 text-center text-[#71778c] text-xs">

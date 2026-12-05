@@ -11,9 +11,12 @@ import {
   Loader2,
   Sparkles,
   Share2,
+  AlertCircle,
+  RefreshCw,
 } from "lucide-react";
 import { PlaybackStats, Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
+import { humanizeApiError } from "../../utils/errors";
 import { StatsShareModal } from "./StatsShareModal";
 import { ConfirmDeleteModal } from "../Modals/ConfirmDeleteModal";
 
@@ -24,6 +27,7 @@ interface StatsViewProps {
 export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsViewProps) {
   const [timeframe, setTimeframe] = useState<number | null>(30); // 7, 30, null (tudo)
   const [stats, setStats] = useState<PlaybackStats | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
@@ -32,6 +36,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
   const loadStats = useCallback(async (targetTimeframe: number | null) => {
     const requestId = ++statsRequestIdRef.current;
     setIsLoading(true);
+    setStatsError(null);
     try {
       const data = await invoke<PlaybackStats>("get_playback_stats", {
         timeframeDays: targetTimeframe,
@@ -41,6 +46,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
     } catch (err) {
       if (statsRequestIdRef.current !== requestId) return;
       console.error("Erro ao carregar estatísticas:", err);
+      setStatsError(humanizeApiError(err, "Não foi possível carregar suas estatísticas locais."));
     } finally {
       if (statsRequestIdRef.current === requestId) {
         setIsLoading(false);
@@ -74,7 +80,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
   }
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-12 animate-in fade-in duration-200">
+    <div className="space-y-6 max-w-6xl mx-auto pb-12 animate-view-fade">
       {/* Header do TetStats */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-6 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#191c28] to-[#12141c] border border-[var(--accent-border)] shadow-xl">
         <div className="space-y-1">
@@ -129,9 +135,12 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
           </div>
 
           <button
+            type="button"
             onClick={() => setIsConfirmClearOpen(true)}
+            disabled={!stats || stats.total_plays === 0}
             title="Limpar Histórico de Estatísticas"
-            className="p-2 rounded-xl text-[#71778c] hover:text-[var(--accent-text)] hover:bg-[var(--accent-subtle)] border border-[#232736] transition-colors cursor-pointer"
+            aria-label="Limpar Histórico de Estatísticas"
+            className="p-2 rounded-xl text-[#71778c] hover:text-[var(--accent-text)] hover:bg-[var(--accent-subtle)] border border-[#232736] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -153,6 +162,20 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
         <div className="h-64 flex flex-col items-center justify-center gap-3 text-[#71778c]">
           <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
           <p className="text-sm">Carregando métricas do SQLite...</p>
+        </div>
+      ) : statsError && !stats ? (
+        <div className="py-16 flex flex-col items-center justify-center gap-3 text-center text-[#71778c] bg-rose-950/15 rounded-2xl border border-rose-500/25 p-6 animate-view-fade">
+          <AlertCircle className="w-10 h-10 text-rose-400" />
+          <p className="text-base font-semibold text-white">Erro ao carregar estatísticas</p>
+          <p className="text-xs text-[#8c91a4] max-w-sm">{statsError}</p>
+          <button
+            type="button"
+            onClick={() => loadStats(timeframe)}
+            className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Tentar novamente</span>
+          </button>
         </div>
       ) : !stats || stats.total_plays === 0 ? (
         <div className="py-16 flex flex-col items-center justify-center gap-3 text-center text-[#71778c] bg-[#12141c]/40 rounded-2xl border border-dashed border-[#1f2434]">

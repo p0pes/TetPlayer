@@ -112,7 +112,7 @@ export function QueueView() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6 custom-scrollbar">
+    <div className="flex-1 overflow-y-auto p-6 space-y-6">
       {/* 1. Músicas que já passaram (Tocadas Anteriormente) */}
       {pastTracks.length > 0 && (
         <div className="space-y-2">
@@ -201,10 +201,17 @@ export function QueueView() {
       {currentTrack && (
         <div className="space-y-2">
           <span className="text-xs font-bold text-[var(--accent-text)] uppercase tracking-wider flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-ping" />
+            <span
+              className={`w-2 h-2 rounded-full bg-[var(--accent)] ${
+                isPlaying ? "animate-ping" : "opacity-60"
+              }`}
+            />
             Tocando Agora
           </span>
-          <div className="flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#181a26] to-[#12141c] border border-[var(--accent-border)] shadow-lg shadow-[var(--accent-glow)]">
+          <div
+            onContextMenu={(e) => openContextMenu(e, currentTrack)}
+            className="flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#181a26] to-[#12141c] border border-[var(--accent-border)] shadow-lg shadow-[var(--accent-glow)]"
+          >
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-12 h-12 rounded-xl bg-[#171a24] overflow-hidden shrink-0 border border-[var(--accent-border)]">
                 <img
@@ -226,10 +233,22 @@ export function QueueView() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <span className="text-xs font-mono text-[#8c91a4]">
                 {currentTrack.duration || <LiveDurationText />}
               </span>
+              <button
+                type="button"
+                title="Mais opções"
+                aria-label="Mais opções da faixa atual"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openContextMenu(e, currentTrack);
+                }}
+                className="p-1.5 rounded-lg text-[#8c91a4] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <MoreVertical className="w-3.5 h-3.5" />
+              </button>
               <button
                 onClick={togglePlayPause}
                 aria-label={isPlaying ? "Pausar música" : "Reproduzir música"}

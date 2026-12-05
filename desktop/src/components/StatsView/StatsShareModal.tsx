@@ -1,8 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Copy, Check, X, Loader2, Share2 } from "lucide-react";
+import { Download, Copy, Check, X, Loader2, Share2, AlertCircle, RefreshCw } from "lucide-react";
 import { PlaybackStats } from "../../types";
 import { SettingsService, THEME_PALETTES } from "../../services/settings";
 import { APP_VERSION } from "../../services/updater";
+
+function truncateCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string {
+  if (!text) return "";
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    const candidate = `${text.slice(0, mid)}...`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      low = mid;
+    } else {
+      high = mid - 1;
+    }
+  }
+  return `${text.slice(0, Math.max(1, low))}...`;
+}
 
 interface StatsShareModalProps {
   stats: PlaybackStats;
@@ -20,6 +41,8 @@ export function StatsShareModal({
   const [imageBlob, setImageBlob] = useState<Blob | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [renderError, setRenderError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const objectUrlRef = useRef<string | null>(null);
@@ -52,6 +75,27 @@ export function StatsShareModal({
       ? "Últimos 30 dias"
       : "Histórico Completo";
 
+  const periodTitle =
+    timeframe === 7
+      ? "Resumo Semanal"
+      : timeframe === 30
+      ? "Resumo Mensal"
+      : "Histórico Completo";
+
+  const periodBadgeText =
+    timeframe === 7
+      ? "🔥 RESUMO SEMANAL"
+      : timeframe === 30
+      ? "🔥 RESUMO MENSAL"
+      : "🔥 HISTÓRICO COMPLETO";
+
+  const periodFileSlug =
+    timeframe === 7
+      ? "resumo-semanal-7d"
+      : timeframe === 30
+      ? "resumo-mensal-30d"
+      : "resumo-historico-completo";
+
   function formatDuration(seconds: number): string {
     if (!seconds || seconds <= 0) return "0 min";
     const hours = Math.floor(seconds / 3600);
@@ -68,6 +112,7 @@ export function StatsShareModal({
       setImageBlob(null);
       setImageUrl(null);
       setIsGenerating(false);
+      setRenderError(null);
       setCopied(false);
       setDownloaded(false);
       return;
@@ -80,7 +125,7 @@ export function StatsShareModal({
       cancelled = true;
       revokeCurrentObjectUrl();
     };
-  }, [isOpen, stats, timeframe]);
+  }, [isOpen, stats, timeframe, retryCount]);
 
   // Fechar com a tecla Escape
   useEffect(() => {
@@ -94,9 +139,21 @@ export function StatsShareModal({
 
   async function generateCard(isCancelled: () => boolean) {
     setIsGenerating(true);
+    setRenderError(null);
     try {
       const activeThemeKey = SettingsService.getSetting("accentTheme") || "ruby";
-      const theme = THEME_PALETTES[activeThemeKey] || THEME_PALETTES.ruby;
+      const fallbackTheme = THEME_PALETTES[activeThemeKey] || THEME_PALETTES.ruby;
+      const computedRoot = getComputedStyle(document.documentElement);
+      const cssVar = (name: string, fallback: string) =>
+        computedRoot.getPropertyValue(name).trim() || fallback;
+
+      const theme = {
+        primary: cssVar("--accent", fallbackTheme.primary),
+        text: cssVar("--accent-text", fallbackTheme.text),
+        glow: cssVar("--accent-glow", fallbackTheme.glow),
+        subtle: cssVar("--accent-subtle", fallbackTheme.subtle),
+        border: cssVar("--accent-border", fallbackTheme.border),
+      };
 
       const width = 1200;
       const height = 675;
@@ -105,7 +162,10 @@ export function StatsShareModal({
       canvas.height = height;
       const ctx = canvas.getContext("2d");
       if (!ctx) {
-        if (!isCancelled()) setIsGenerating(false);
+        if (!isCancelled()) {
+          setRenderError("Não foi possível inicializar o renderizador de imagem.");
+          setIsGenerating(false);
+        }
         return;
       }
 
@@ -140,18 +200,19 @@ export function StatsShareModal({
       ctx.roundRect(pad, pad, wInner, hInner, 24);
       ctx.stroke();
 
-      // 4. Header: Badge Resumo Semanal
+      // 4. Header: Badge dinâmico conforme período selecionado
+      ctx.font = "bold 12px Inter, system-ui, sans-serif";
+      const badgeWidth = Math.max(175, Math.ceil(ctx.measureText(periodBadgeText).width) + 28);
       ctx.fillStyle = theme.subtle;
       ctx.strokeStyle = theme.border;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(64, 60, 175, 30, 8);
+      ctx.roundRect(64, 60, badgeWidth, 30, 8);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = theme.text;
-      ctx.font = "bold 12px Inter, system-ui, sans-serif";
-      ctx.fillText("🔥 RESUMO SEMANAL", 78, 80);
+      ctx.fillText(periodBadgeText, 78, 80);
 
       // Logotipo TetPlayer no canto direito
       ctx.fillStyle = theme.primary;
@@ -213,7 +274,7 @@ export function StatsShareModal({
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#ef4444";
+      ctx.fillStyle = theme.primary;
       ctx.font = "bold 13px Inter, system-ui, sans-serif";
       ctx.fillText("👑 TOP ARTISTAS MAIS OUVIDOS", 84, colY + 34);
 
@@ -231,16 +292,20 @@ export function StatsShareModal({
         ctx.font = "bold 15px Inter, system-ui, sans-serif";
         ctx.fillText(`#${i + 1}`, 104, rowY + 31);
 
-        // Nome do Artista
+        // Contador de Plays (alinhado à direita com largura medida)
+        const playsLabel = `${a.play_count} plays`;
+        ctx.fillStyle = theme.text;
+        ctx.font = "bold 13px Inter, system-ui, sans-serif";
+        const playsWidth = ctx.measureText(playsLabel).width;
+        const playsRightEdge = 84 + colW - 56;
+        ctx.fillText(playsLabel, playsRightEdge - playsWidth, rowY + 31);
+
+        // Nome do Artista (truncado pela largura real disponível)
         ctx.fillStyle = "#ffffff";
         ctx.font = "bold 15px Inter, system-ui, sans-serif";
-        const truncatedArtist = a.artist.length > 28 ? a.artist.substring(0, 26) + "..." : a.artist;
+        const maxArtistWidth = Math.max(120, playsRightEdge - playsWidth - 142 - 14);
+        const truncatedArtist = truncateCanvasText(ctx, a.artist, maxArtistWidth);
         ctx.fillText(truncatedArtist, 142, rowY + 31);
-
-        // Contador de Plays
-        ctx.fillStyle = "#f87171";
-        ctx.font = "bold 13px Inter, system-ui, sans-serif";
-        ctx.fillText(`${a.play_count} plays`, 84 + colW - 120, rowY + 31);
       });
 
       // Coluna Direita: Top Músicas
@@ -252,7 +317,7 @@ export function StatsShareModal({
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#ef4444";
+      ctx.fillStyle = theme.primary;
       ctx.font = "bold 13px Inter, system-ui, sans-serif";
       ctx.fillText("🎵 TOP MÚSICAS MAIS TOCADAS", colX2 + 20, colY + 34);
 
@@ -269,21 +334,25 @@ export function StatsShareModal({
         ctx.font = "bold 14px Inter, system-ui, sans-serif";
         ctx.fillText(`${i + 1}`, colX2 + 40, rowY + 31);
 
-        // Título e Artista
+        // Contador de Plays (alinhado à direita)
+        const countLabel = `${t.play_count}x`;
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "bold 13px Inter, system-ui, sans-serif";
+        const countWidth = ctx.measureText(countLabel).width;
+        const countRightEdge = colX2 + colW - 36;
+        ctx.fillText(countLabel, countRightEdge - countWidth, rowY + 31);
+
+        // Título e Artista (truncados pela largura real disponível)
+        const maxTrackTextWidth = Math.max(120, countRightEdge - countWidth - (colX2 + 68) - 14);
         ctx.fillStyle = "#ffffff";
         ctx.font = "bold 14px Inter, system-ui, sans-serif";
-        const truncatedTitle = t.title.length > 25 ? t.title.substring(0, 23) + "..." : t.title;
+        const truncatedTitle = truncateCanvasText(ctx, t.title, maxTrackTextWidth);
         ctx.fillText(truncatedTitle, colX2 + 68, rowY + 23);
 
         ctx.fillStyle = "#8c91a4";
         ctx.font = "12px Inter, system-ui, sans-serif";
-        const truncatedSub = t.artist.length > 30 ? t.artist.substring(0, 28) + "..." : t.artist;
+        const truncatedSub = truncateCanvasText(ctx, t.artist, maxTrackTextWidth);
         ctx.fillText(truncatedSub, colX2 + 68, rowY + 41);
-
-        // Contador de Plays
-        ctx.fillStyle = "#cbd5e1";
-        ctx.font = "bold 13px Inter, system-ui, sans-serif";
-        ctx.fillText(`${t.play_count}x`, colX2 + colW - 85, rowY + 31);
       });
 
       // Converte para Blob PNG com controle de cancelamento e revogação do ObjectURL anterior
@@ -295,12 +364,17 @@ export function StatsShareModal({
           objectUrlRef.current = url;
           setImageBlob(blob);
           setImageUrl(url);
+        } else {
+          setRenderError("Não foi possível exportar a imagem PNG do cartão.");
         }
         setIsGenerating(false);
       }, "image/png");
     } catch (err) {
       console.error("Falha ao gerar cartão de estatísticas:", err);
-      if (!isCancelled()) setIsGenerating(false);
+      if (!isCancelled()) {
+        setRenderError("Erro inesperado ao gerar o cartão de estatísticas.");
+        setIsGenerating(false);
+      }
     }
   }
 
@@ -324,7 +398,7 @@ export function StatsShareModal({
     if (!imageUrl) return;
     const a = document.createElement("a");
     a.href = imageUrl;
-    a.download = `resumo-semanal-${timeframe ?? "tudo"}.png`;
+    a.download = `${periodFileSlug}.png`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -340,10 +414,10 @@ export function StatsShareModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-backdrop-in"
     >
       <div
-        className="w-full max-w-3xl bg-[#0f111a] border border-[#23283a] rounded-3xl p-6 shadow-2xl space-y-5 animate-in zoom-in-95 duration-200 text-white"
+        className="w-full max-w-3xl bg-[#0f111a] border border-[#23283a] rounded-3xl p-6 shadow-2xl space-y-5 animate-modal-in text-white"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabeçalho do Modal */}
@@ -353,7 +427,7 @@ export function StatsShareModal({
               <Share2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-bold">Compartilhar Resumo Semanal</h2>
+              <h2 className="text-lg font-bold">Compartilhar {periodTitle}</h2>
               <p className="text-xs text-[#8c91a4]">
                 Imagem em alta resolução pronta para compartilhar
               </p>
@@ -371,7 +445,21 @@ export function StatsShareModal({
 
         {/* Pré-visualização do Cartão */}
         <div className="rounded-2xl overflow-hidden border border-[#232738] bg-[#0b0c10] shadow-xl flex items-center justify-center min-h-[300px]">
-          {isGenerating || !imageUrl ? (
+          {renderError ? (
+            <div className="flex flex-col items-center gap-3 text-center p-6 animate-view-fade">
+              <AlertCircle className="w-8 h-8 text-rose-400" />
+              <p className="text-sm font-semibold text-white">Falha ao gerar cartão</p>
+              <p className="text-xs text-[#8c91a4] max-w-sm">{renderError}</p>
+              <button
+                type="button"
+                onClick={() => setRetryCount((c) => c + 1)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            </div>
+          ) : isGenerating || !imageUrl ? (
             <div className="flex flex-col items-center gap-3 text-[#71778c]">
               <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
               <p className="text-sm font-medium">Renderizando cartão artístico...</p>
@@ -379,7 +467,7 @@ export function StatsShareModal({
           ) : (
             <img
               src={imageUrl}
-              alt="Cartão de Resumo Semanal"
+              alt={`Cartão de ${periodTitle}`}
               className="w-full h-auto object-contain max-h-[420px] select-none"
             />
           )}

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { Search, Loader2, Music, X, SearchX, Disc3, LayoutGrid } from "lucide-react";
+import { Search, Loader2, Music, X, SearchX, Disc3, LayoutGrid, AlertCircle, RefreshCw } from "lucide-react";
 import { Track, Album } from "../../types";
 import { VirtualizedTrackList } from "./VirtualizedTrackList";
 import { AlbumCard } from "./AlbumCard";
@@ -24,6 +24,8 @@ interface SearchViewProps {
   onTogglePinAlbum?: (albumId: string, e: React.MouseEvent) => void;
   scrollRef: React.RefObject<HTMLElement | null>;
   hasSearched?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const SearchView = React.memo(function SearchView({
@@ -44,6 +46,8 @@ export const SearchView = React.memo(function SearchView({
   onTogglePinAlbum,
   scrollRef,
   hasSearched = false,
+  error,
+  onRetry,
 }: SearchViewProps) {
   const [filterSection, setFilterSection] = useState<SearchFilterSection>("all");
   const [lastSubmittedQuery, setLastSubmittedQuery] = useState(searchQuery);
@@ -91,6 +95,7 @@ export const SearchView = React.memo(function SearchView({
   }, [filterSection, searchAlbums.length, searchResults.length]);
 
   const totalResults = searchResults.length + searchAlbums.length;
+  const filterIdx = filterSection === "all" ? 0 : filterSection === "tracks" ? 1 : 2;
 
   return (
     <div className="space-y-6">
@@ -126,29 +131,24 @@ export const SearchView = React.memo(function SearchView({
         </button>
       </form>
 
-      {/* Segmented Control de Filtro de Busca (quando há busca realizada) */}
+      {/* Segmented Control de Filtro de Busca (largura fluida para contadores de 3+ dígitos) */}
       {hasSearched && totalResults > 0 && !isSearching && (
-        <div className="relative inline-flex items-center p-1 bg-[#12141f] border border-[#272c3f] rounded-xl select-none self-start animate-view-fade">
+        <div className="relative inline-grid grid-cols-3 items-center p-1 bg-[#12141f] border border-[#272c3f] rounded-xl select-none self-start animate-view-fade">
           <div
-            className="absolute top-1 bottom-1 w-28 rounded-lg bg-[var(--accent)] shadow-md shadow-[var(--accent-glow)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
+            className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-lg bg-[var(--accent)] shadow-md shadow-[var(--accent-glow)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
             style={{
-              transform:
-                filterSection === "all"
-                  ? "translate3d(0px, 0, 0)"
-                  : filterSection === "tracks"
-                  ? "translate3d(112px, 0, 0)"
-                  : "translate3d(224px, 0, 0)",
+              transform: `translate3d(${filterIdx * 100}%, 0, 0)`,
             }}
           />
 
           <button
             type="button"
             onClick={() => setFilterSection("all")}
-            className={`relative z-10 w-28 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 min-w-[112px] px-3 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
               filterSection === "all" ? "text-white font-bold" : "text-[#8c91a4] hover:text-white"
             }`}
           >
-            <LayoutGrid className="w-3.5 h-3.5" />
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
             <span>Tudo</span>
             <span className="text-[10px] opacity-75 font-mono">({totalResults})</span>
           </button>
@@ -156,11 +156,11 @@ export const SearchView = React.memo(function SearchView({
           <button
             type="button"
             onClick={() => setFilterSection("tracks")}
-            className={`relative z-10 w-28 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 min-w-[112px] px-3 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
               filterSection === "tracks" ? "text-white font-bold" : "text-[#8c91a4] hover:text-white"
             }`}
           >
-            <Music className="w-3.5 h-3.5" />
+            <Music className="w-3.5 h-3.5 shrink-0" />
             <span>Músicas</span>
             <span className="text-[10px] opacity-75 font-mono">({searchResults.length})</span>
           </button>
@@ -168,11 +168,11 @@ export const SearchView = React.memo(function SearchView({
           <button
             type="button"
             onClick={() => setFilterSection("albums")}
-            className={`relative z-10 w-28 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 min-w-[112px] px-3 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer whitespace-nowrap ${
               filterSection === "albums" ? "text-white font-bold" : "text-[#8c91a4] hover:text-white"
             }`}
           >
-            <Disc3 className="w-3.5 h-3.5" />
+            <Disc3 className="w-3.5 h-3.5 shrink-0" />
             <span>Álbuns</span>
             <span className="text-[10px] opacity-75 font-mono">({searchAlbums.length})</span>
           </button>
@@ -186,9 +186,25 @@ export const SearchView = React.memo(function SearchView({
             <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
             <p className="text-xs">Buscando músicas e álbuns no YouTube Music...</p>
           </div>
+        ) : error && totalResults === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-[#71778c] bg-rose-950/15 border border-rose-500/25 rounded-xl p-6 text-center animate-view-fade">
+            <AlertCircle className="w-8 h-8 text-rose-400" />
+            <p className="text-sm font-semibold text-white">Erro ao realizar busca</p>
+            <p className="text-xs text-[#8c91a4] max-w-sm">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            )}
+          </div>
         ) : totalResults === 0 ? (
           hasSearched ? (
-            <div className="h-48 flex flex-col items-center justify-center gap-2.5 text-[#71778c] border border-dashed border-[#232838] rounded-xl p-6 text-center animate-in fade-in duration-150">
+            <div className="h-48 flex flex-col items-center justify-center gap-2.5 text-[#71778c] border border-dashed border-[#232838] rounded-xl p-6 text-center animate-view-fade">
               <SearchX className="w-8 h-8 text-[#5e6479]" />
               <p className="text-sm font-semibold text-white">
                 Nenhum resultado encontrado para &ldquo;{lastSubmittedQuery || searchQuery}&rdquo;

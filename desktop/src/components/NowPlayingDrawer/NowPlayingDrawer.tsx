@@ -2,6 +2,7 @@ import {
   ListMusic,
   Mic2,
   Sliders,
+  X,
 } from "lucide-react";
 import { usePlayer } from "../../context/PlayerContext";
 import { QueueView } from "../QueueView/QueueView";
@@ -19,6 +20,7 @@ export function NowPlayingDrawer() {
     cycleCrossfade,
     isPlaying,
     isDrawerClosing,
+    closeNowPlaying,
   } = usePlayer();
 
   return (
@@ -110,6 +112,16 @@ export function NowPlayingDrawer() {
             <span className="hidden lg:inline">Crossfade:</span>
             <span className="font-mono">{crossfadeSeconds > 0 ? `${crossfadeSeconds}s` : "Off"}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={closeNowPlaying}
+            title="Fechar gaveta de reprodução (Esc)"
+            aria-label="Fechar gaveta de reprodução"
+            className="w-8 h-8 rounded-xl bg-[#141722] hover:bg-white/10 border border-[#232735] text-[#8c91a4] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
@@ -189,7 +201,7 @@ export function NowPlayingDrawer() {
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
           <div
             key={nowPlayingTab}
-            className="flex-1 flex flex-col min-h-0 overflow-hidden animate-in fade-in duration-200 slide-in-from-right-2"
+            className="flex-1 flex flex-col min-h-0 overflow-hidden animate-view-fade"
           >
             {nowPlayingTab === "queue" ? <QueueView /> : <LyricsView />}
           </div>

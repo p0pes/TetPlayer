@@ -96,6 +96,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
             src={artworkUrl}
             alt=""
             referrerPolicy="no-referrer"
+            onError={(e) => handleArtworkError(e, track?.id)}
             className="w-full h-full object-cover"
           />
         </div>
@@ -115,7 +116,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
             : "transform 1.4s cubic-bezier(0.16, 1, 0.3, 1)",
           willChange: "transform",
         }}
-        className="relative group/motion z-10 w-44 h-44 sm:w-60 sm:h-60 lg:w-72 lg:h-72 max-h-[32vh] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] border border-white/20 shrink-0 bg-[#141724] select-none"
+        className="relative group/motion z-10 w-44 h-44 sm:w-60 sm:h-60 lg:w-72 lg:h-72 max-w-[32vh] max-h-[32vh] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] border border-white/20 shrink-0 bg-[#141724] select-none"
       >
         {artworkUrl ? (
           <img
@@ -141,13 +142,9 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
             }`}
           >
             <div
-              className="absolute -inset-[150%] bg-gradient-to-r from-transparent via-white/12 to-transparent -rotate-45 motion-safe:animate-[shimmer_5s_infinite]"
-              style={{
-                transform: "translateX(-100%) rotate(25deg)",
-                animation: isPlaying
-                  ? "motionSweep 6s cubic-bezier(0.4, 0, 0.2, 1) infinite"
-                  : "none",
-              }}
+              className={`absolute -inset-[150%] bg-gradient-to-r from-transparent via-white/12 to-transparent ${
+                isPlaying ? "motion-safe:animate-motion-sweep" : "opacity-0"
+              }`}
             />
           </div>
         )}

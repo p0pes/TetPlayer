@@ -1,65 +1,39 @@
 # 🛠️ Relatório de Auditoria Técnica & Plano de Correções — TetPlayer Desktop
 
 > **Escopo do Documento:** Registro técnico oficial do **TetPlayer Desktop** (Frontend React 19 + TypeScript + Tailwind CSS v4, Backend Nativo Tauri v2 + Rust + SQLite e Workflows CI/CD).  
-> **Situação Atual:** Todos os **15 apontamentos `[Crítico]`** e a totalidade das correções técnicas puras de segurança, estabilidade, backend Rust, áudio, concorrência, vazamentos de memória, performance transparente e CI/CD foram aplicados. Restam ativos **7 apontamentos adiados intencionalmente para revisão do desenvolvedor**, pois envolvem mudanças na UI, no layout, na experiência padrão do usuário ou em interações/atalhos.
+> **Situação Atual:** Todos os **15 apontamentos `[Crítico]`**, a totalidade das correções técnicas puras e a rodada de correções de UI/UX aprovadas (Error States com retry, ajustes de layout/overflow/imagens/UX, limpeza de dead CSS/`prefers-reduced-motion` e prévias sob demanda do `SpectrumVisualizer`) foram aplicados e validados. Restam ativos **3 apontamentos adiados intencionalmente para revisão futura**, pois envolvem mudanças mais amplas de acessibilidade/atalhos, virtualização com drag-and-drop ou tipografia de letras.
 
 ---
 
 ## 📑 Índice Navegável
 
 1. [Sumário Executivo](#1-sumário-executivo)
-2. [Apontamentos Ativos Pendentes (Revisão de UI/UX e Comportamento — #01 a #07)](#2-apontamentos-ativos-pendentes-revisão-de-uiux-e-comportamento--01-a-07)
+2. [Apontamentos Ativos Pendentes (Revisão Futura — #01 a #03)](#2-apontamentos-ativos-pendentes-revisão-futura--01-a-03)
 3. [Histórico Consolidado de Correções Aplicadas](#3-histórico-consolidado-de-correções-aplicadas)
 
 ---
 
 ## 1. Sumário Executivo
 
-| Severidade | Pendentes Ativos | Resolvidos nesta Rodada | Foco dos Itens Restantes |
+| Severidade | Pendentes Ativos | Resolvidos Consolidados | Foco dos Itens Restantes |
 | :--- | :---: | :---: | :--- |
 | 🔴 **`[Crítico]`** | **0** | **15** | Todos os itens críticos de segurança, crash, isolamento 80ms, race conditions e memory leaks foram sanados |
-| 🟡 **`[Aviso]`** | **6** | **21** *(+4 parciais)* | Error States visuais com retry, ajustes de layout/overflow/imagens, acessibilidade (a11y/atalhos), prévias no `SettingsModal`, virtualização de listas restantes e animação de `LyricsView` |
-| 🔵 **`[Sugestão]`** | **1** | **2** | Substituição de classes CSS mortas (`animate-in`, `custom-scrollbar`) e `@media (prefers-reduced-motion: reduce)` |
-| **Total** | **7** | **38** *(+parciais)* | 🟡 **Aguardando revisão de UI/UX/comportamento pelo desenvolvedor** |
+| 🟡 **`[Aviso]`** | **3** | **24** *(+2 parciais)* | Acessibilidade universal (a11y/atalhos/focus trap), virtualização de listas restantes (`AlbumDetailView`/`ArtistDetailView`/`QueueView`) e animação de `LyricsView` |
+| 🔵 **`[Sugestão]`** | **0** | **3** | Todas as sugestões (dead CSS, `prefers-reduced-motion`, limpeza de código morto e CI/CD) foram concluídas |
+| **Total** | **3** | **42** *(+parciais)* | 🟢 **Pronto para produção; 3 itens opcionais mantidos em backlog** |
 
 > [!NOTE]
 > **Status da Validação (100% Aprovado):** Frontend (`npm test --prefix desktop -- --run`: **23 arquivos / 156 testes aprovados**), Build (`npm run build --prefix desktop`: **0 erros** de TypeScript/Vite), Backend Rust (`cargo test --manifest-path desktop/src-tauri/Cargo.toml`: **22/22 testes aprovados**, `0` erros) e Grafo de Conhecimento (`graphify update .`: atualizado com sucesso).
 
 ---
 
-## 2. Apontamentos Ativos Pendentes (Revisão de UI/UX e Comportamento — #01 a #07)
+## 2. Apontamentos Ativos Pendentes (Revisão Futura — #01 a #03)
 
-> Os itens abaixo foram mantidos em aberto de propósito por alterarem visualmente componentes, textos, fluxos de erro na tela, atalhos ou o comportamento padrão de interação do aplicativo.
-
----
-
-### 01. Ausência do Estado de Erro Visual (Error State com Botão "Tentar Novamente") nas Views e Modais
-* **Severidade:** `[Aviso]` *(UI/UX — 4 Estados Vitais; consolida ex-#40 e resíduos visuais de ex-#11 e ex-#38)*
-* **Localização:** [`LyricsView.tsx:134-143`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx#L134-L143), [`StatsView.tsx:143-156`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx#L143-L156), [`AlbumDetailView.tsx:646-654`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx#L646-L654), [`ArtistDetailView.tsx:746-756`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx#L746-L756), [`PlaylistDetailView.tsx:540-549`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx#L540-L549), [`SearchView.tsx:156-177`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/SearchView.tsx#L156-L177), [`PlaylistGridView.tsx:335-348`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistGridView.tsx#L335-L348), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx), [`SettingsModal.tsx:118-132`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx#L118-L132)
-* **Diagnóstico Técnico da Causa-Raiz:**
-  Quando há falha de rede/API/SQLite/canvas, essas telas caem no Empty State (*"Nenhum resultado/faixa/letra/dado encontrado"*) ou mascaram o erro (no check manual de update do `SettingsModal`, falhas de rede caem em `"upToDate"`), sem oferecer bloco dedicado de erro com botão `"Tentar novamente"`. `PlaylistGridView` também não trata empty state quando `!onCreatePlaylist` e considera espaços em branco como busca ativa.
-* **Diretriz de Correção (Para Revisão de UI/UX):**
-  Propagar props `error` + `onRetry` para cada view (e adicionar estado visual `"error"` no check manual de update do `SettingsModal`, no `StatsShareModal` quando `!ctx`/`!blob`, em `LyricsView` e em `StatsView`), exibindo bloco consistente com mensagem sanitizada e ação `"Tentar novamente"`.
+> Os 3 itens abaixo permanecem em aberto de propósito por envolverem mudanças mais sensíveis de navegação por teclado/atalhos, interação de drag-and-drop com virtualização ou tipografia das letras sincronizadas.
 
 ---
 
-### 02. Cortes de Layout, Overflow, Inconsistências Visuais e Imagens sem `no-referrer`/`onError`
-* **Severidade:** `[Aviso]` *(UI/UX — ex-#41)*
-* **Localização:** [`CollectionContextMenu.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/ContextMenu/CollectionContextMenu.tsx), [`TrackContextMenu.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/ContextMenu/TrackContextMenu.tsx), [`MotionCover.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/MotionCover.tsx), [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`SearchView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/SearchView.tsx), [`UpdateModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/UpdateModal/UpdateModal.tsx), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx), [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`ArtistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx), [`LibraryOverview.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/LibraryOverview.tsx), [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx), [`QueueView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/QueueView/QueueView.tsx), [`StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx)
-* **Diagnóstico Técnico da Causa-Raiz:**
-  - `CollectionContextMenu`: altura hardcoded (`360px`) sem `max-h-[calc(100vh-24px)] overflow-y-auto` corta opções na base; `TrackContextMenu`: `safeY` sem `Math.max(12, ...)`;
-  - `MotionCover`: `lg:w-72` + `max-h-[32vh]` distorce a capa quadrada em 720p (falta `max-w-[32vh]`);
-  - `SettingsModal`: `h-[580px]` fixo sem `max-h-[90vh]` corta em telas com DPI 125%–150%;
-  - `SearchView`: abas `w-28` fixo quebram contadores de 3 dígitos; `UpdateModal`: `w-full` no rodapé de erro espreme `"Ver no GitHub"`;
-  - `StatsShareModal`: título/badge/arquivo fixos em `"Resumo Semanal"`, cores hardcoded em vermelho (ignorando tema/Camaleão) e possível sobreposição de texto no canvas;
-  - Imagens sem `referrerPolicy="no-referrer"` ou `onError` em `SettingsModal` (avatar Google), `AddToPlaylistModal`, `TrackContextMenu`, `CollectionContextMenu`, `Sidebar` (avatar) e aura de `MotionCover`;
-  - Inconsistências de UX: botão principal de `PlaylistDetailView` não alterna para `"Pausar"`, `aria-label` divergente com filtro em `ArtistDetailView`, legenda imprecisa em `LibraryOverview`, `animate-ping` pulsando pausado e sem menu de contexto no card atual da `QueueView`, falta botão visual de fechar no header de `NowPlayingDrawer`, botão de limpar histórico habilitado com 0 plays em `StatsView`, e toast otimista contraditório em `CollectionContextMenu` offline.
-* **Diretriz de Correção (Para Revisão de UI/UX):**
-  Ajustar dimensões responsivas (`max-h-[90vh]`, `max-w-[32vh]`, `overflow-y-auto`, largura fluida no segmented control), parametrizar rótulos/cores/medição `ctx.measureText` no `StatsShareModal`, padronizar `referrerPolicy="no-referrer"` + fallback `onError` em todas as `<img>` e alinhar os estados visuais dos botões de ação.
-
----
-
-### 03. Acessibilidade Universal (a11y): Elementos Clicáveis sem Teclado, Conflitos de `Escape`/Atalhos e Lacunas ARIA
+### 01. Acessibilidade Universal (a11y): Elementos Clicáveis sem Teclado, Conflitos de `Escape`/Atalhos e Lacunas ARIA
 * **Severidade:** `[Aviso]` *(Acessibilidade WAI-ARIA — ex-#42)*
 * **Localização:** [`PlayerBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/PlayerBar.tsx), [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx), [`LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx), [`QueueView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/QueueView/QueueView.tsx), [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`MiniPlayer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MiniPlayer/MiniPlayer.tsx), [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx), [`CommandPalette.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/CommandPalette/CommandPalette.tsx), [`useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts), [`App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx)
 * **Diagnóstico Técnico da Causa-Raiz:**
@@ -71,27 +45,7 @@
 
 ---
 
-### 04. Classes CSS de Animação Inexistentes (Dead Classes) e `prefers-reduced-motion` do SO Ignorado
-* **Severidade:** `[Sugestão]` *(UI/UX / CSS — ex-#43)*
-* **Localização:** [`desktop/src/index.css:207-214`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css#L207-L214), [`MotionCover.tsx:133-140`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/MotionCover.tsx#L133-L140), [`App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx), [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx)
-* **Diagnóstico Técnico da Causa-Raiz:**
-  O projeto não possui `tailwindcss-animate` instalado nem definições de `.animate-fade-in`, `.custom-scrollbar` ou `@keyframes shimmer` em `index.css`; todas as ocorrências de `animate-in`, `fade-in`, `zoom-in-95`, `slide-in-from-*`, `animate-fade-in` e `custom-scrollbar` são inócuas. Além disso, `.reduce-motion` em `index.css` não inclui `@media (prefers-reduced-motion: reduce)` e `MotionCover` aplica `style.animation` inline contornando `motion-safe:`.
-* **Diretriz de Correção (Para Revisão de UI/UX):**
-  Decidir se deseja substituir classes inexistentes pelas animações reais de `index.css` (`.animate-view-fade`, `.animate-modal-in`, `.animate-backdrop-in`) ou removê-las, limpar `.custom-scrollbar`, adicionar `@media (prefers-reduced-motion: reduce)` em `index.css` e mover `motionSweep` para classe controlada por `motion-safe:`.
-
----
-
-### 05. Prévias Animadas Simultâneas do `SpectrumVisualizer` no `SettingsModal`
-* **Severidade:** `[Aviso]` *(Performance / UI — resíduo de ex-#33)*
-* **Localização:** [`SettingsModal.tsx:647-675`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx#L647-L675)
-* **Diagnóstico Técnico da Causa-Raiz:**
-  A pausa automática via `visibilitychange` e `IntersectionObserver` já foi implementada no `SpectrumVisualizer`, mas a aba Aparência do `SettingsModal` ainda monta 4 instâncias animadas simultâneas (4 loops `rAF`) como prévias de estilo.
-* **Diretriz de Correção (Para Revisão de UI/UX):**
-  Avaliar a troca das 4 prévias no `SettingsModal` por prévias estáticas (animando apenas o card selecionado ou no hover) para economizar CPU/GPU quando a aba Aparência estiver aberta.
-
----
-
-### 06. Virtualização (`@tanstack/react-virtual`) em Listas Longas de `AlbumDetailView`, `ArtistDetailView` e `QueueView`
+### 02. Virtualização (`@tanstack/react-virtual`) em Listas Longas de `AlbumDetailView`, `ArtistDetailView` e `QueueView`
 * **Severidade:** `[Aviso]` *(Performance / UX — resíduo de ex-#34)*
 * **Localização:** [`AlbumDetailView.tsx:656-671`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx#L656-L671), [`ArtistDetailView.tsx:771-786`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx#L771-L786), [`QueueView.tsx:98-333`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/QueueView/QueueView.tsx#L98-L333)
 * **Diagnóstico Técnico da Causa-Raiz:**
@@ -101,7 +55,7 @@
 
 ---
 
-### 07. Animação de `font-size`/`drop-shadow` em `LyricsView` e Padronização Restante de `transition-all`
+### 03. Animação de `font-size`/`drop-shadow` em `LyricsView` e Padronização Restante de `transition-all`
 * **Severidade:** `[Aviso]` *(Performance / Visual — resíduo de ex-#35)*
 * **Localização:** [`LyricsView.tsx:29-74`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx#L29-L74), [`index.css:314-334`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css#L314-L334)
 * **Diagnóstico Técnico da Causa-Raiz:**
@@ -153,3 +107,9 @@
 - **#38 (parte técnica) — Modais e `useModalAnimation` (`useModalAnimation.ts`, `EditPlaylistModal.tsx`, `AddToPlaylistModal.tsx`, `CreatePlaylistModal.tsx`, `ConfirmDeleteModal.tsx`, `UpdateModal.tsx`, `SettingsModal.tsx`):** Animação de saída respeitada antes de `onClose()`; envio de `""` ao limpar descrição; exclusão de `OFFLINE_DOWNLOADS`, desabilitação durante lote e retry sem duplicatas em `AddToPlaylistModal`; `!isUpdating` no `Escape` do `UpdateModal` e bloqueio durante update in-app no `SettingsModal`; `try/catch` em `handleClearCache`; guardas síncronas contra duplo submit; `onMouseDown` no backdrop; e cleanup de timers.
 - **#39 — Bugs na Shell (`TitleBar.tsx`, `PlayerBar.tsx`, `TimelineScrubber.tsx`, `MiniPlayer.tsx`, `ErrorBoundary.tsx`):** Ignorado duplo clique em controles na `TitleBar`, drag maximizado via listeners em `window` e debounce de `resize`; listener `wheel` com `{ passive: false }` na `PlayerBar`; desabilitação de seek com `duration <= 0` no `TimelineScrubber`; `pointerup` global no volume, rollback em `handleUndock` e `resize` reativo no `MiniPlayer`; e `show_main_window`, limpeza seletiva de cache (preservando configurações/pins) e `select-text` no `ErrorBoundary`.
 - **#44 & #45 — Limpeza de Código Morto e CI/CD (`App.css` removido, `Cargo.toml`, `types/index.ts`, `useYouTubePlayer.ts`, `TrackRow.tsx`, `.github/workflows/ci.yml`, `.github/workflows/release.yml`):** Removidos `App.css` e `rapidSkipTimerRef`, tipada `YouTubePlayerInstance`, restritas features do `tokio`, adicionados `npm test` + `cargo test` no `ci.yml`, e restringido o gatilho automático de `release.yml` a tags `v*`.
+
+### Polimento de UI/UX, Error States, Layout, CSS & Prévias de Visualizador (Rodada 2 — ex-#01, #02, #04, #05)
+- **Error States com Retry (`useLyrics.ts`, `LyricsView.tsx`, `StatsView.tsx`, `StatsShareModal.tsx`, `SettingsModal.tsx`, `PlaylistDetailView.tsx`, `AlbumDetailView.tsx`, `ArtistDetailView.tsx`, `SearchView.tsx`, `PlaylistGridView.tsx`, `LibraryOverview.tsx`, `App.tsx`):** Adicionados blocos dedicados de erro com mensagem sanitizada e botão `"Tentar novamente"` nas views e modais (incluindo estado `"error"` no check manual de update do `SettingsModal`, fallback de renderização no `StatsShareModal` e `retryLyrics` sem cache no `useLyrics`); corrigido empty state e busca em branco na `PlaylistGridView`.
+- **Layout, Overflow, Imagens e Consistência Visual (`CollectionContextMenu.tsx`, `TrackContextMenu.tsx`, `MotionCover.tsx`, `SettingsModal.tsx`, `SearchView.tsx`, `UpdateModal.tsx`, `StatsShareModal.tsx`, `PlaylistDetailView.tsx`, `ArtistDetailView.tsx`, `LibraryOverview.tsx`, `NowPlayingDrawer.tsx`, `QueueView.tsx`, `StatsView.tsx`, `Sidebar.tsx`, `AddToPlaylistModal.tsx`):** Adicionados `max-h-[calc(100vh-24px)] overflow-y-auto` e clamping seguro nos menus de contexto, `max-w-[32vh]` em `MotionCover`, `max-h-[90vh]` no `SettingsModal`, abas fluidas `grid-cols-3` na `SearchView`, correção do rodapé de erro no `UpdateModal`, parametrização por período/tema + `ctx.measureText` no `StatsShareModal`, fallbacks `referrerPolicy="no-referrer"` + `onError` em avatares/miniaturas/aura, alternância Play/Pausar em `PlaylistDetailView`, alinhamento de `aria-label` em `ArtistDetailView`, botão `X` no header do `NowPlayingDrawer`, `animate-ping` condicional + menu de contexto no card atual da `QueueView`, desabilitação de limpar histórico com 0 plays na `StatsView` e eliminação de toast otimista offline em `CollectionContextMenu`.
+- **Limpeza de Dead CSS & `prefers-reduced-motion` (`index.css`, `MotionCover.tsx` e 16 componentes):** Removidas todas as classes mortas (`animate-in`, `fade-in`, `zoom-in-95`, `slide-in-from-*`, `animate-fade-in`, `custom-scrollbar`, `shimmer`), migrando animações para classes GPU-only reais (`.animate-view-fade`, `.animate-modal-in`, `.animate-backdrop-in`, `.animate-motion-sweep` com `motion-safe:`) e adicionado `@media (prefers-reduced-motion: reduce)` em `index.css`.
+- **Prévias Sob Demanda do `SpectrumVisualizer` (`SettingsModal.tsx`):** As 4 prévias na aba Aparência agora animam apenas o estilo ativo ou sob hover (`settings.visualizerStyle === styleId || hoveredVisualizerStyle === styleId`), eliminando 4 loops `rAF` simultâneos.

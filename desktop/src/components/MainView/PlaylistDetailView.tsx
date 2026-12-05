@@ -15,6 +15,8 @@ import {
   Download,
   CheckCircle2,
   AlertCircle,
+  Pause,
+  RefreshCw,
 } from "lucide-react";
 import { Playlist, Track } from "../../types";
 import { VirtualizedTrackList } from "./VirtualizedTrackList";
@@ -71,6 +73,8 @@ interface PlaylistDetailViewProps {
   onDeletePlaylist?: (playlist: Playlist) => void;
   onReorderTrack?: (fromIndex: number, toIndex: number) => void;
   scrollRef: React.RefObject<HTMLElement | null>;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 export const PlaylistDetailView = React.memo(function PlaylistDetailView({
@@ -88,6 +92,8 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
   onDeletePlaylist,
   onReorderTrack,
   scrollRef,
+  error,
+  onRetry,
 }: PlaylistDetailViewProps) {
   const [hasImageError, setHasImageError] = useState(false);
   const {
@@ -259,6 +265,13 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
 
   const isVirtualCollection = playlist.id === "VLLM" || playlist.id === "OFFLINE_DOWNLOADS";
 
+  const isCurrentPlaylistPlaying = useMemo(() => {
+    if (!currentTrack || tracks.length === 0) return false;
+    return tracks.some((t) => t.id === currentTrack.id);
+  }, [currentTrack, tracks]);
+
+  const isFilteringOrSorting = Boolean(searchFilter.trim() || sortBy !== "original");
+
   const handlePlayDisplayedTrack = useCallback(
     (track: Track, idx: number) => {
       onPlayTrack(track, idx, displayedTracks);
@@ -352,14 +365,34 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
           <div className="pt-2.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
               <button
-                onClick={() => onPlayPlaylist(displayedTracks)}
+                onClick={() => {
+                  if (isCurrentPlaylistPlaying && onTogglePlayPause && !isFilteringOrSorting) {
+                    onTogglePlayPause();
+                  } else {
+                    onPlayPlaylist(displayedTracks);
+                  }
+                }}
                 disabled={displayedTracks.length === 0}
+                aria-label={
+                  isCurrentPlaylistPlaying && isPlaying && !isFilteringOrSorting
+                    ? "Pausar playlist"
+                    : "Reproduzir playlist"
+                }
                 className="bg-[var(--accent)] hover:opacity-90 active:scale-95 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider px-6 h-10 rounded-full shadow-lg shadow-[var(--accent-glow)]/30 flex items-center gap-2 transition-all cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current ml-0.5" />
-                {searchFilter.trim() || sortBy !== "original"
-                  ? `Tocar Filtrada (${displayedTracks.length})`
-                  : "Reproduzir"}
+                {isCurrentPlaylistPlaying && isPlaying && !isFilteringOrSorting ? (
+                  <>
+                    <Pause className="w-4 h-4 fill-current" />
+                    Pausar
+                  </>
+                ) : (
+                  <>
+                    <Play className="w-4 h-4 fill-current ml-0.5" />
+                    {isFilteringOrSorting
+                      ? `Tocar Filtrada (${displayedTracks.length})`
+                      : "Reproduzir"}
+                  </>
+                )}
               </button>
 
               {/* Ação Secundária: Download Offline (Somente-Ícone c/ Tooltip e Semântica) */}
@@ -508,7 +541,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                     <div
                       role="listbox"
                       aria-label="Opções de ordenação"
-                      className="absolute right-0 top-full mt-1.5 z-50 min-w-[195px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-in fade-in zoom-in-95 duration-100"
+                      className="absolute right-0 top-full mt-1.5 z-50 min-w-[195px] bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none animate-modal-in"
                     >
                       {sortOptions.map((opt) => {
                         const isSelected = sortBy === opt.value;
@@ -557,6 +590,22 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
             <Loader2 className="w-6 h-6 animate-spin text-[var(--accent)]" />
             <p className="text-xs">Carregando músicas da playlist...</p>
           </div>
+        ) : error && tracks.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-center text-[#71778c] bg-rose-950/15 border border-rose-500/25 rounded-xl p-6 animate-view-fade">
+            <AlertCircle className="w-8 h-8 text-rose-400" />
+            <p className="text-sm font-semibold text-white">Erro ao carregar playlist</p>
+            <p className="text-xs text-[#8c91a4] max-w-sm">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            )}
+          </div>
         ) : tracks.length === 0 ? (
           <div className="h-32 flex flex-col items-center justify-center gap-2 text-[#71778c] border border-dashed border-[#1f232e] rounded-xl">
             <Music className="w-6 h-6 text-[#343a4e]" />
@@ -604,7 +653,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-medium animate-fade-in ${
+          className={`fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-medium animate-view-fade ${
             downloadFeedback.type === "success"
               ? "bg-emerald-950/95 border-emerald-500/50 text-emerald-200 shadow-emerald-950/50"
               : downloadFeedback.type === "error"

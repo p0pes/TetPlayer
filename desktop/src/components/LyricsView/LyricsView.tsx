@@ -1,5 +1,5 @@
 import React, { useCallback } from "react";
-import { Sparkles, Mic2, Loader2 } from "lucide-react";
+import { Sparkles, Mic2, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { usePlayer, usePlaybackProgress } from "../../context/PlayerContext";
 import { useLyrics } from "../../hooks/useLyrics";
 import { LyricLine } from "../../types";
@@ -86,6 +86,7 @@ export function LyricsView() {
     handleLyricsContainerScroll,
     handleRecenterLyrics,
     handleLyricClick,
+    retryLyrics,
   } = useLyrics({
     currentTrack,
     currentTime,
@@ -131,7 +132,23 @@ export function LyricsView() {
             <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
             <p className="text-sm font-medium">Buscando letra sincronizada...</p>
           </div>
-        ) : lyricsError || (!lyricsData?.synced && !lyricsData?.plain) ? (
+        ) : lyricsError ? (
+          <div className="h-64 flex flex-col items-center justify-center gap-3 text-[#71778c] animate-view-fade">
+            <div className="w-14 h-14 rounded-2xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center">
+              <AlertCircle className="w-7 h-7 text-rose-400" />
+            </div>
+            <p className="text-sm font-semibold text-white">Erro ao carregar letra</p>
+            <p className="text-xs text-[#8c91a4] max-w-sm">{lyricsError}</p>
+            <button
+              type="button"
+              onClick={retryLyrics}
+              className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Tentar novamente</span>
+            </button>
+          </div>
+        ) : !lyricsData?.synced && !lyricsData?.plain ? (
           <div className="h-64 flex flex-col items-center justify-center gap-3 text-[#71778c] animate-view-fade">
             <div className="w-14 h-14 rounded-2xl bg-[#141722] border border-[#212638] flex items-center justify-center">
               <Mic2 className="w-7 h-7 text-[#4e556e]" />

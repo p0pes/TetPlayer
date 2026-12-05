@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { ListPlus, X, Search, Loader2, Music, Plus, Check, Disc3 } from "lucide-react";
 import { Playlist, Track } from "../../types";
-import { upgradeArtworkQuality } from "../../utils/artwork";
+import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
 import { humanizeApiError } from "../../utils/errors";
 
@@ -188,6 +188,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
               <img
                 src={upgradeArtworkQuality(previewTrack.artwork_url, previewTrack.id, "thumb")}
                 alt={isMultiple ? sourceAlbumTitle || previewTrack.title : previewTrack.title}
+                onError={(e) => handleArtworkError(e, previewTrack.id)}
                 className="w-full h-full object-cover"
                 referrerPolicy="no-referrer"
               />
@@ -246,7 +247,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
         </div>
 
         {/* Lista de Playlists */}
-        <div className="flex-1 overflow-y-auto space-y-1 pr-1 custom-scrollbar min-h-[160px]">
+        <div className="flex-1 overflow-y-auto space-y-1 pr-1 min-h-[160px]">
           {filteredPlaylists.length === 0 ? (
             <div className="py-8 text-center text-[#71778c] text-xs">
               {searchQuery ? "Nenhuma playlist encontrada." : "Você ainda não possui playlists criadas."}
@@ -276,6 +277,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                         <img
                           src={upgradeArtworkQuality(pl.artwork_url, undefined, "thumb")}
                           alt={pl.title}
+                          onError={(e) => handleArtworkError(e)}
                           className="w-full h-full object-cover"
                           referrerPolicy="no-referrer"
                         />

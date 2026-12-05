@@ -354,7 +354,7 @@ function CommandPaletteContent({
       aria-label="Paleta de Comandos Rápidos"
       onClick={onClose}
       onKeyDown={handleKeyDown}
-      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4 animate-in fade-in duration-150 select-none"
+      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4 animate-backdrop-in select-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -390,7 +390,7 @@ function CommandPaletteContent({
         {/* Lista de Resultados e Comandos */}
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto p-2 space-y-1 custom-scrollbar"
+          className="flex-1 overflow-y-auto p-2 space-y-1"
         >
           {entries.length === 0 ? (
             <div className="py-10 text-center text-xs text-[#71778c]">

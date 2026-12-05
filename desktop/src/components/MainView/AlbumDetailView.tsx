@@ -17,6 +17,7 @@ import {
   AlertCircle,
   Heart,
   Trash2,
+  RefreshCw,
 } from "lucide-react";
 import { usePlaylistDownload, useTrackDownload } from "../../services/downloads";
 import { useLikedTrack } from "../../services/likes";
@@ -41,6 +42,8 @@ interface AlbumDetailViewProps {
   onPlayAlbumQuick?: (album: Album, e: React.MouseEvent) => void;
   pinnedAlbumIds?: string[];
   onTogglePinAlbum?: (albumId: string, e: React.MouseEvent) => void;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const SubtleWaveIndicator = React.memo(function SubtleWaveIndicator({
@@ -274,6 +277,8 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
   onPlayAlbumQuick,
   pinnedAlbumIds = [],
   onTogglePinAlbum,
+  error,
+  onRetry,
 }: AlbumDetailViewProps) {
   const [hasImageError, setHasImageError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
@@ -450,7 +455,7 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
         : "ÁLBUM";
 
   return (
-    <div className="space-y-5 animate-in fade-in duration-200">
+    <div className="space-y-5 animate-view-fade">
       {/* Header Cinematográfico do Álbum */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#151824] to-[#0e1017] p-6 sm:p-8 border border-[var(--accent-border)] shadow-2xl">
         {/* Glow dinâmico de fundo */}
@@ -675,6 +680,22 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
             <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
             <span className="text-xs font-medium">Carregando faixas do álbum...</span>
           </div>
+        ) : error && tracks.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-3 text-center text-[#71778c] animate-view-fade">
+            <AlertCircle className="w-8 h-8 text-rose-400" />
+            <p className="text-sm font-semibold text-white">Erro ao carregar faixas do álbum</p>
+            <p className="text-xs text-[#8c91a4] max-w-sm">{error}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Tentar novamente</span>
+              </button>
+            )}
+          </div>
         ) : tracks.length === 0 ? (
           <div className="py-12 text-center text-[#71778c] text-xs">
             Nenhuma faixa encontrada para este álbum.
@@ -735,7 +756,7 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-medium animate-fade-in ${downloadFeedback.type === "success"
+          className={`fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-3 rounded-2xl shadow-2xl border text-xs font-medium animate-view-fade ${downloadFeedback.type === "success"
             ? "bg-emerald-950/95 border-emerald-500/50 text-emerald-200 shadow-emerald-950/50"
             : downloadFeedback.type === "error"
               ? "bg-red-950/95 border-red-500/50 text-red-200 shadow-red-950/50"

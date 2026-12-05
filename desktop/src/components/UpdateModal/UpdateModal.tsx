@@ -182,7 +182,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
             <h3 className="text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
               O que há de novo:
             </h3>
-            <div className="bg-black/30 border border-white/5 rounded-xl p-3.5 max-h-40 overflow-y-auto text-xs text-zinc-300 space-y-1.5 leading-relaxed font-sans custom-scrollbar select-text">
+            <div className="bg-black/30 border border-white/5 rounded-xl p-3.5 max-h-40 overflow-y-auto text-xs text-zinc-300 space-y-1.5 leading-relaxed font-sans select-text">
               {updateInfo.releaseNotes ? (
                 <p className="whitespace-pre-wrap">{updateInfo.releaseNotes}</p>
               ) : (
@@ -225,7 +225,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
                 </div>
               </>
             ) : installProgress?.status === "error" ? (
-              <div className="flex items-center justify-end w-full gap-2">
+              <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => downloadAndInstallUpdate(updateInfo)}

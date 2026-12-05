@@ -49,6 +49,8 @@ interface LibraryOverviewProps {
   searchQuery: string;
   sortBy: LibrarySortOption;
   density: GridDensity;
+  playlistsError?: string | null;
+  onRetryPlaylists?: () => void;
 }
 
 const SubtleWaveIndicator = React.memo(function SubtleWaveIndicator({
@@ -249,6 +251,8 @@ export const LibraryOverview = React.memo(function LibraryOverview({
   searchQuery,
   sortBy,
   density,
+  playlistsError,
+  onRetryPlaylists,
 }: LibraryOverviewProps) {
   const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
 
@@ -343,7 +347,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
   }, [playlists, albums, pinnedIds, pinnedSet, playlistHistory, searchQuery]);
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-200">
+    <div className="space-y-8 animate-view-fade">
       {/* Seção 1: Acesso Rápido (Fixados & Ouvidos Recentemente) */}
       {quickAccessItems.length > 0 && (
         <section className="space-y-3">
@@ -353,7 +357,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
               <span>Acesso Rápido — Fixados & Recentes</span>
             </h2>
             <span className="text-[11px] text-[#63697e]">
-              1 clique na capa/botão para tocar direto
+              Clique no card para abrir ou no botão ▶ para tocar
             </span>
           </div>
 
@@ -413,6 +417,8 @@ export const LibraryOverview = React.memo(function LibraryOverview({
           sortBy={sortBy}
           density={density}
           hideHeader={true}
+          error={playlistsError}
+          onRetry={onRetryPlaylists}
         />
       </section>
 

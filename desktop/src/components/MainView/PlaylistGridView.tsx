@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from "react";
-import { Loader2, Flame, ListMusic, Pin, Play, Pause, Plus } from "lucide-react";
+import { Loader2, Flame, ListMusic, Pin, Play, Pause, Plus, AlertCircle, RefreshCw } from "lucide-react";
 import { Playlist } from "../../types";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { GridDensity } from "./AlbumCard";
@@ -23,6 +23,8 @@ interface PlaylistGridViewProps {
   sortBy?: LibrarySortOption;
   density?: GridDensity;
   hideHeader?: boolean;
+  error?: string | null;
+  onRetry?: () => void;
 }
 
 const SubtleWaveIndicator = React.memo(function SubtleWaveIndicator({
@@ -258,6 +260,8 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
   sortBy = "recent",
   density = "comfortable",
   hideHeader = false,
+  error,
+  onRetry,
 }: PlaylistGridViewProps) {
   const pinnedSet = useMemo(() => new Set(pinnedPlaylistIds), [pinnedPlaylistIds]);
   const isCompact = density === "compact";
@@ -342,12 +346,36 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
           <Loader2 className="w-7 h-7 animate-spin text-[var(--accent)]" />
           <p className="text-xs">Carregando suas playlists...</p>
         </div>
-      ) : filteredAndSortedPlaylists.length === 0 && searchQuery ? (
+      ) : error && playlists.length === 0 ? (
+        <div className="py-16 flex flex-col items-center justify-center text-center gap-3 text-[#71778c] bg-rose-950/15 rounded-2xl border border-rose-500/25 p-6 animate-view-fade">
+          <AlertCircle className="w-9 h-9 text-rose-400" />
+          <p className="text-sm font-bold text-white">Erro ao carregar playlists</p>
+          <p className="text-xs text-[#8c91a4] max-w-sm">{error}</p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Tentar novamente</span>
+            </button>
+          )}
+        </div>
+      ) : filteredAndSortedPlaylists.length === 0 && searchQuery.trim() ? (
         <div className="py-16 flex flex-col items-center justify-center text-center text-[#71778c] bg-[#10121a]/50 rounded-2xl border border-dashed border-[#1f232e] p-6">
           <ListMusic className="w-10 h-10 text-[#3b4154] mb-2.5" />
           <p className="text-sm font-bold text-white">Nenhuma playlist encontrada</p>
           <p className="text-xs text-[#71778c] max-w-sm mt-1">
-            Nenhuma playlist corresponde ao termo &ldquo;{searchQuery}&rdquo;.
+            Nenhuma playlist corresponde ao termo &ldquo;{searchQuery.trim()}&rdquo;.
+          </p>
+        </div>
+      ) : filteredAndSortedPlaylists.length === 0 && !onCreatePlaylist ? (
+        <div className="py-16 flex flex-col items-center justify-center text-center text-[#71778c] bg-[#10121a]/50 rounded-2xl border border-dashed border-[#1f232e] p-6">
+          <ListMusic className="w-10 h-10 text-[#3b4154] mb-2.5" />
+          <p className="text-sm font-bold text-white">Nenhuma playlist disponível</p>
+          <p className="text-xs text-[#71778c] max-w-sm mt-1">
+            Conecte sua conta do YouTube Music ou sincronize a biblioteca para ver suas playlists.
           </p>
         </div>
       ) : (

@@ -231,7 +231,12 @@ export const Sidebar = React.memo(function Sidebar({
   // Lupa compacta de busca rápida na coleção
   const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [sidebarSearch, setSidebarSearch] = useState("");
+  const [hasAvatarError, setHasAvatarError] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setHasAvatarError(false);
+  }, [auth?.avatar_url]);
 
   // Estado de Drag & Drop determinístico baseado em Pointer Events para itens fixados
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
@@ -689,7 +694,7 @@ export const Sidebar = React.memo(function Sidebar({
 
           {/* Input de Busca Rápida Inline (Lupa Compacta) */}
           {(isSearchOpen || sidebarSearch) && (
-            <div className="px-1 mb-2.5 shrink-0 animate-in fade-in slide-in-from-top-1 duration-150">
+            <div className="px-1 mb-2.5 shrink-0 animate-view-fade">
               <div className="relative">
                 <Search className="w-3 h-3 text-[#63697e] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
@@ -726,7 +731,7 @@ export const Sidebar = React.memo(function Sidebar({
           {/* Lista Rolável de Fixados + Ouvidos Recentes */}
           <div
             ref={scrollContainerRef}
-            className="flex-1 overflow-y-auto space-y-1 pr-1 custom-scrollbar"
+            className="flex-1 overflow-y-auto space-y-1 pr-1"
           >
             {isCollectionLoading && allCollectionItems.length === 0 ? (
               <div className="flex items-center justify-center py-8 text-[#71778c] text-xs gap-2">
@@ -967,11 +972,12 @@ export const Sidebar = React.memo(function Sidebar({
                   : "Modo Visitante"
               }
             >
-              {auth?.is_authenticated && auth.avatar_url ? (
+              {auth?.is_authenticated && auth.avatar_url && !hasAvatarError ? (
                 <img
                   src={upgradeArtworkQuality(auth.avatar_url, undefined, "thumb")}
                   alt="Avatar"
                   referrerPolicy="no-referrer"
+                  onError={() => setHasAvatarError(true)}
                   className="w-6 h-6 rounded-full object-cover border border-emerald-500/40 shrink-0"
                 />
               ) : (

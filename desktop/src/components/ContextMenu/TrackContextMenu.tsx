@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { Track } from "../../types";
 import { usePlayer } from "../../context/PlayerContext";
-import { upgradeArtworkQuality } from "../../utils/artwork";
+import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useLikedTrack } from "../../services/likes";
 import { DownloadsService, useTrackDownload } from "../../services/downloads";
 
@@ -124,8 +124,8 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
   const isCustomPlaylist = !!contextPlaylistId && contextPlaylistId !== "VLLM" && contextPlaylistId !== "OFFLINE_DOWNLOADS";
   const menuWidth = 240;
   const menuHeight = isCustomPlaylist ? 520 : 480;
-  const safeX = Math.min(position.x, window.innerWidth - menuWidth - 16);
-  const safeY = Math.min(position.y, window.innerHeight - menuHeight - 16);
+  const safeX = Math.max(12, Math.min(position.x, window.innerWidth - menuWidth - 16));
+  const safeY = Math.max(12, Math.min(position.y, window.innerHeight - menuHeight - 16));
 
   function emitGlobalToast(message: string) {
     window.dispatchEvent(
@@ -253,8 +253,8 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
         role="menu"
         aria-label={`Ações para ${track.title}`}
         style={{
-          top: `${Math.max(10, safeY)}px`,
-          left: `${Math.max(10, safeX)}px`,
+          top: `${safeY}px`,
+          left: `${safeX}px`,
         }}
         className={`fixed z-50 w-60 max-h-[calc(100vh-24px)] overflow-y-auto overscroll-contain bg-[#12141f]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl p-1.5 flex flex-col gap-0.5 select-none ${isClosing ? "animate-modal-out" : "animate-modal-in"}`}
       >
@@ -262,8 +262,9 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
         <div className="flex items-center gap-2.5 px-2.5 py-2 border-b border-[#212638] mb-1">
           <div className="w-8 h-8 rounded-lg bg-[#181b28] overflow-hidden shrink-0 border border-[#2c3248]">
             <img
-              src={upgradeArtworkQuality(track.artwork_url, track.id)}
+              src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
               alt={track.title}
+              onError={(e) => handleArtworkError(e, track.id)}
               className="w-full h-full object-cover"
               referrerPolicy="no-referrer"
             />
