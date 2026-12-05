@@ -5,6 +5,39 @@ import { fetchStreamInfoCached, getCachedStreamInfo } from "../services/streamCa
 import { DownloadsService } from "../services/downloads";
 import { PerformanceTelemetry } from "../services/telemetry";
 import { NetworkService } from "../services/network";
+import { YouTubePlayerEvent, YouTubePlayerInstance } from "../types";
+
+export const PLAYER_TIME_STORAGE_KEY = "tetplayer_player_time";
+
+function readInitialPlayerTimes(): { currentTime: number; duration: number } {
+  let currentTime = 0;
+  let duration = 0;
+  try {
+    const rawSession = localStorage.getItem("tetplayer_player_session");
+    if (rawSession) {
+      const s = JSON.parse(rawSession);
+      if (typeof s?.currentTime === "number" && s.currentTime > 0) {
+        currentTime = s.currentTime;
+      }
+      if (typeof s?.duration === "number" && s.duration > 0) {
+        duration = s.duration;
+      }
+    }
+    const rawTime = localStorage.getItem(PLAYER_TIME_STORAGE_KEY);
+    if (rawTime) {
+      const t = JSON.parse(rawTime);
+      if (typeof t?.currentTime === "number" && t.currentTime >= 0) {
+        currentTime = t.currentTime;
+      }
+      if (typeof t?.duration === "number" && t.duration > 0) {
+        duration = t.duration;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { currentTime, duration };
+}
 
 interface UseYouTubePlayerProps {
   crossfadeSeconds: number;
@@ -17,44 +50,24 @@ export function useYouTubePlayer({
   onTrackEnded,
   onTrackError,
 }: UseYouTubePlayerProps) {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ytPlayerRef = useRef<any>(null);
+  const ytPlayerRef = useRef<YouTubePlayerInstance | null>(null);
   const activeEngineRef = useRef<"native" | "iframe">("iframe");
   const currentVideoIdRef = useRef<string | null>(null);
   const activeLoadedVideoIdRef = useRef<string | null>(null);
   const loadRequestIdRef = useRef<number>(0);
-  const rapidSkipTimerRef = useRef<number | null>(null);
+  const iframeCheckTimerRef = useRef<number | null>(null);
+  const shouldFadeInCurrentTrackRef = useRef<boolean>(false);
+
+  const initialTimesRef = useRef<{ currentTime: number; duration: number } | null>(null);
+  if (initialTimesRef.current === null) {
+    initialTimesRef.current = readInitialPlayerTimes();
+  }
 
   const [isPlayerReady, setIsPlayerReady] = useState(false);
+  const isPlayerReadyRef = useRef(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(() => {
-    try {
-      const raw = localStorage.getItem("tetplayer_player_session");
-      if (raw) {
-        const s = JSON.parse(raw);
-        if (typeof s.currentTime === "number" && s.currentTime > 0) {
-          return s.currentTime;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
-  const [duration, setDuration] = useState(() => {
-    try {
-      const raw = localStorage.getItem("tetplayer_player_session");
-      if (raw) {
-        const s = JSON.parse(raw);
-        if (typeof s.duration === "number" && s.duration > 0) {
-          return s.duration;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return 0;
-  });
+  const [currentTime, setCurrentTime] = useState(() => initialTimesRef.current!.currentTime);
+  const [duration, setDuration] = useState(() => initialTimesRef.current!.duration);
 
   const [volume, setVolume] = useState<number>(() => {
     try {
@@ -91,6 +104,7 @@ export function useYouTubePlayer({
   const volumeRef = useRef(volume);
   const isMutedRef = useRef(isMuted);
   const crossfadeSecondsRef = useRef(crossfadeSeconds);
+  const normalizeVolumeRef = useRef<boolean>(SettingsService.getSetting("normalizeVolume"));
   const onTrackEndedRef = useRef(onTrackEnded);
   const onTrackErrorRef = useRef(onTrackError);
   // Sentinela para evitar flooding de postMessage de volume a cada 80ms (Item #3)
@@ -103,6 +117,17 @@ export function useYouTubePlayer({
   crossfadeSecondsRef.current = crossfadeSeconds;
   onTrackEndedRef.current = onTrackEnded;
   onTrackErrorRef.current = onTrackError;
+
+  // Assina mudanças de normalizeVolume sem ler localStorage a cada 80ms
+  useEffect(() => {
+    nativeAudioEngine.setNormalizeVolume(normalizeVolumeRef.current);
+    return SettingsService.subscribe((settings, key) => {
+      if (!key || key === "normalizeVolume") {
+        normalizeVolumeRef.current = settings.normalizeVolume;
+        nativeAudioEngine.setNormalizeVolume(settings.normalizeVolume);
+      }
+    });
+  }, []);
 
   const clearTransitionGuard = useCallback(() => {
     isTransitioningTrackRef.current = false;
@@ -123,9 +148,188 @@ export function useYouTubePlayer({
     }, 3500);
   }, []);
 
+  const playIframeVideo = useCallback(
+    (videoId: string, seekSec = 0, isManual = false) => {
+      if (currentVideoIdRef.current !== videoId) return;
+
+      if (iframeCheckTimerRef.current !== null) {
+        window.clearInterval(iframeCheckTimerRef.current);
+        iframeCheckTimerRef.current = null;
+      }
+
+      startTransitionGuard();
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      setLoadingTrackId(videoId);
+
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === "function") {
+        if (isMutedRef.current) {
+          ytPlayerRef.current.mute();
+        } else {
+          ytPlayerRef.current.unMute();
+        }
+        const userVol = Math.round(volumeRef.current * 100);
+        const targetVol = isManual || seekSec > 0 || crossfadeSecondsRef.current <= 0 ? userVol : 0;
+        ytPlayerRef.current.setVolume(targetVol);
+        lastAppliedVolumeRef.current = targetVol;
+        ytPlayerRef.current.loadVideoById(videoId, seekSec);
+        ytPlayerRef.current.setPlaybackRate(1.0);
+        ytPlayerRef.current.playVideo();
+      } else {
+        // Polling resiliente de até 3.5 segundos aguardando o IFrame estar pronto
+        let attempts = 0;
+        const maxAttempts = 35; // 35 * 100ms = 3.5s
+        iframeCheckTimerRef.current = window.setInterval(() => {
+          attempts++;
+          if (currentVideoIdRef.current !== videoId) {
+            if (iframeCheckTimerRef.current !== null) {
+              window.clearInterval(iframeCheckTimerRef.current);
+              iframeCheckTimerRef.current = null;
+            }
+            return;
+          }
+
+          if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === "function") {
+            if (iframeCheckTimerRef.current !== null) {
+              window.clearInterval(iframeCheckTimerRef.current);
+              iframeCheckTimerRef.current = null;
+            }
+            startTransitionGuard();
+            if (isMutedRef.current) {
+              ytPlayerRef.current.mute();
+            } else {
+              ytPlayerRef.current.unMute();
+            }
+            const userVol = Math.round(volumeRef.current * 100);
+            const targetVol = isManual || seekSec > 0 || crossfadeSecondsRef.current <= 0 ? userVol : 0;
+            ytPlayerRef.current.setVolume(targetVol);
+            lastAppliedVolumeRef.current = targetVol;
+            ytPlayerRef.current.loadVideoById(videoId, seekSec);
+            ytPlayerRef.current.setPlaybackRate(1.0);
+            ytPlayerRef.current.playVideo();
+            isPlayingRef.current = true;
+            setIsPlaying(true);
+          } else if (attempts >= maxAttempts) {
+            if (iframeCheckTimerRef.current !== null) {
+              window.clearInterval(iframeCheckTimerRef.current);
+              iframeCheckTimerRef.current = null;
+            }
+            clearTransitionGuard();
+            setLoadingTrackId(null);
+            onTrackErrorRef.current("Não foi possível inicializar o reprodutor de vídeo. Tentando próxima faixa...");
+            onTrackEndedRef.current();
+          }
+        }, 100);
+      }
+    },
+    [clearTransitionGuard, startTransitionGuard]
+  );
+
   // Inicializa callbacks do motor de áudio nativo e sincronizador de timeline
   useEffect(() => {
-    initYouTubePlayer();
+    function createPlayerInstance() {
+      if (ytPlayerRef.current || !window.YT?.Player) return;
+
+      ytPlayerRef.current = new window.YT.Player("yt-player-frame", {
+        height: "200",
+        width: "200",
+        videoId: "",
+        playerVars: {
+          autoplay: 1,
+          controls: 0,
+          disablekb: 1,
+          fs: 0,
+          rel: 0,
+          origin: window.location.origin,
+        },
+        events: {
+          onReady: () => {
+            isPlayerReadyRef.current = true;
+            setIsPlayerReady(true);
+            const player = ytPlayerRef.current;
+            if (!player) return;
+            const initialVol = Math.round(volumeRef.current * 100);
+            player.setVolume(initialVol);
+            lastAppliedVolumeRef.current = initialVol;
+            if (isMutedRef.current) {
+              player.mute();
+            } else {
+              player.unMute();
+            }
+            player.setPlaybackRate(1.0);
+
+            if (currentVideoIdRef.current && isPlayingRef.current && activeEngineRef.current === "iframe") {
+              playIframeVideo(currentVideoIdRef.current, currentTimeRef.current, true);
+            }
+          },
+          onStateChange: (event: YouTubePlayerEvent) => {
+            if (activeEngineRef.current !== "iframe") return;
+            const player = ytPlayerRef.current;
+
+            if (event.data === 1) { // PLAYING
+              isSeekingRef.current = false;
+              clearTransitionGuard();
+              activeLoadedVideoIdRef.current = currentVideoIdRef.current;
+              isPlayingRef.current = true;
+              setIsPlaying(true);
+              setLoadingTrackId(null);
+              player?.setPlaybackRate(1.0);
+              const dur = player?.getDuration();
+              if (dur) setDuration(dur);
+              if (currentVideoIdRef.current) {
+                PerformanceTelemetry.endTrackTransition(currentVideoIdRef.current);
+              }
+            } else if (event.data === 2) { // PAUSED
+              if ((isSeekingRef.current || isTransitioningTrackRef.current) && isPlayingRef.current) {
+                try {
+                  player?.playVideo();
+                } catch {
+                  // ignore
+                }
+                return;
+              }
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+            } else if (event.data === 0) { // ENDED -> Autoplay next
+              isSeekingRef.current = false;
+              clearTransitionGuard();
+              isPlayingRef.current = false;
+              setIsPlaying(false);
+              onTrackEndedRef.current();
+            }
+          },
+          onError: (err: YouTubePlayerEvent) => {
+            if (activeEngineRef.current !== "iframe") return;
+            console.error("YouTube Player Error:", err);
+            clearTransitionGuard();
+            setLoadingTrackId(null);
+            isPlayingRef.current = false;
+            setIsPlaying(false);
+            onTrackErrorRef.current("Não foi possível reproduzir esta faixa. Avançando para a próxima...");
+            onTrackEndedRef.current();
+          },
+        },
+      });
+    }
+
+    if (!window.YT) {
+      const tag = document.createElement("script");
+      tag.src = "https://www.youtube.com/iframe_api";
+      const firstScriptTag = document.getElementsByTagName("script")[0];
+      if (firstScriptTag && firstScriptTag.parentNode) {
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+      } else if (document.head) {
+        document.head.appendChild(tag);
+      }
+    }
+
+    window.onYouTubeIframeAPIReady = () => {
+      createPlayerInstance();
+    };
+
+    if (window.YT && window.YT.Player) {
+      createPlayerInstance();
+    }
 
     // Callbacks do AudioEngine nativo (Item 1.1)
     nativeAudioEngine.onEnded = () => {
@@ -153,14 +357,22 @@ export function useYouTubePlayer({
     };
 
     nativeAudioEngine.onError = (err) => {
-      console.warn("[Player] Erro no stream direto nativo. Acionando fallback transparente para IFrame:", err);
+      console.warn("[Player] Erro no stream direto nativo:", err);
       if (activeEngineRef.current === "native" && currentVideoIdRef.current) {
+        if (!NetworkService.isOnline()) {
+          clearTransitionGuard();
+          isPlayingRef.current = false;
+          setIsPlaying(false);
+          setLoadingTrackId(null);
+          nativeAudioEngine.stop();
+          return;
+        }
         const fallbackVid = currentVideoIdRef.current;
         const seekPos = currentTimeRef.current;
         startTransitionGuard();
         activeEngineRef.current = "iframe";
         nativeAudioEngine.stop();
-        playIframeVideo(fallbackVid, seekPos);
+        playIframeVideo(fallbackVid, seekPos, true);
       }
     };
 
@@ -172,6 +384,8 @@ export function useYouTubePlayer({
       }
 
       if (activeEngineRef.current === "native") {
+        if (!isPlayingRef.current) return;
+
         const curr = nativeAudioEngine.getCurrentTime();
         const dur = nativeAudioEngine.getDuration();
         if (typeof curr === "number" && !isNaN(curr)) {
@@ -181,7 +395,7 @@ export function useYouTubePlayer({
           setDuration(dur);
         }
 
-        // Crossfade e Normalização de Volume no motor nativo
+        // Crossfade no motor nativo (fade-in apenas em transições automáticas iniciadas em 0s)
         const cf = crossfadeSecondsRef.current;
         const baseVol = isMutedRef.current ? 0 : volumeRef.current;
         let target = baseVol;
@@ -190,18 +404,18 @@ export function useYouTubePlayer({
           const remaining = dur - curr;
           if (remaining <= cf && remaining >= 0) {
             target = baseVol * Math.max(0, remaining / cf);
-          } else if (curr <= cf) {
+          } else if (curr <= cf && shouldFadeInCurrentTrackRef.current) {
             target = baseVol * Math.min(1, Math.max(0, curr / cf));
+          } else if (curr > cf && shouldFadeInCurrentTrackRef.current) {
+            shouldFadeInCurrentTrackRef.current = false;
           }
         }
-
-        nativeAudioEngine.setNormalizeVolume(SettingsService.getSetting("normalizeVolume"));
 
         if (Math.abs(lastAppliedNativeVolumeRef.current - target) > 0.001) {
           nativeAudioEngine.setVolume(target);
           lastAppliedNativeVolumeRef.current = target;
         }
-      } else if (ytPlayerRef.current && isPlayerReady) {
+      } else if (ytPlayerRef.current && isPlayerReadyRef.current) {
         try {
           const state = ytPlayerRef.current.getPlayerState();
           if (state === 1) { // PLAYING
@@ -224,14 +438,16 @@ export function useYouTubePlayer({
               if (remaining <= cf && remaining >= 0) {
                 const factor = Math.max(0, remaining / cf);
                 target = Math.round(baseVol * factor);
-              } else if (curr <= cf) {
+              } else if (curr <= cf && shouldFadeInCurrentTrackRef.current) {
                 const factor = Math.min(1, Math.max(0, curr / cf));
                 target = Math.round(baseVol * factor);
+              } else if (curr > cf && shouldFadeInCurrentTrackRef.current) {
+                shouldFadeInCurrentTrackRef.current = false;
               }
             }
 
-            // Normalização inteligente de volume (ReplayGain / Anti-Clipping)
-            if (SettingsService.getSetting("normalizeVolume") && target > 85) {
+            // Normalização inteligente de volume (ReplayGain / Anti-Clipping) usando ref em memória
+            if (normalizeVolumeRef.current && target > 85) {
               target = Math.round(85 + (target - 85) * 0.5);
             }
 
@@ -249,228 +465,151 @@ export function useYouTubePlayer({
 
     return () => {
       clearInterval(interval);
-      if (seekTimeoutRef.current) window.clearTimeout(seekTimeoutRef.current);
-      if (transitionTimeoutRef.current) window.clearTimeout(transitionTimeoutRef.current);
-      if (rapidSkipTimerRef.current) window.clearTimeout(rapidSkipTimerRef.current);
-    };
-  }, [isPlayerReady, clearTransitionGuard, startTransitionGuard]);
-
-  function initYouTubePlayer() {
-    if (!window.YT) {
-      const tag = document.createElement("script");
-      tag.src = "https://www.youtube.com/iframe_api";
-      const firstScriptTag = document.getElementsByTagName("script")[0];
-      if (firstScriptTag && firstScriptTag.parentNode) {
-        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
-      } else if (document.head) {
-        document.head.appendChild(tag);
+      if (seekTimeoutRef.current !== null) {
+        window.clearTimeout(seekTimeoutRef.current);
+        seekTimeoutRef.current = null;
       }
-    }
-
-    window.onYouTubeIframeAPIReady = () => {
-      createPlayerInstance();
+      isSeekingRef.current = false;
+      clearTransitionGuard();
+      if (iframeCheckTimerRef.current !== null) {
+        window.clearInterval(iframeCheckTimerRef.current);
+        iframeCheckTimerRef.current = null;
+      }
+      nativeAudioEngine.onEnded = null;
+      nativeAudioEngine.onPlay = null;
+      nativeAudioEngine.onPause = null;
+      nativeAudioEngine.onError = null;
     };
+  }, [clearTransitionGuard, startTransitionGuard, playIframeVideo]);
 
-    if (window.YT && window.YT.Player) {
-      createPlayerInstance();
-    }
-  }
+  const loadAndPlayVideo = useCallback(
+    async (videoId: string, seekSec = 0, isManual = false) => {
+      const requestId = ++loadRequestIdRef.current;
+      shouldFadeInCurrentTrackRef.current = !isManual && seekSec === 0 && crossfadeSecondsRef.current > 0;
+      setLoadingTrackId(videoId);
+      PerformanceTelemetry.startTrackTransition(videoId, currentVideoIdRef.current);
+      currentVideoIdRef.current = videoId;
 
-  function createPlayerInstance() {
-    if (ytPlayerRef.current) return;
+      // Reseta imediatamente o progresso no milissegundo do clique (elimina a barra congelada no tempo anterior)
+      activeLoadedVideoIdRef.current = null;
+      setCurrentTime(seekSec);
+      currentTimeRef.current = seekSec;
+      setDuration(0);
 
-    ytPlayerRef.current = new window.YT.Player("yt-player-frame", {
-      height: "200",
-      width: "200",
-      videoId: "",
-      playerVars: {
-        autoplay: 1,
-        controls: 0,
-        disablekb: 1,
-        fs: 0,
-        rel: 0,
-        origin: window.location.origin,
-      },
-      events: {
-        onReady: () => {
-          setIsPlayerReady(true);
-          const initialVol = Math.round(volumeRef.current * 100);
-          ytPlayerRef.current.setVolume(initialVol);
-          lastAppliedVolumeRef.current = initialVol;
-          if (isMutedRef.current) {
-            ytPlayerRef.current.mute();
-          } else {
-            ytPlayerRef.current.unMute();
+      // Feedback otimista imediato sem oscilar Play -> Pause -> Play
+      startTransitionGuard();
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+
+      // 0. Modo Offline / Híbrido Local: Se a faixa está baixada em disco, toca instantaneamente com fallback defensivo
+      if (DownloadsService.isDownloaded(videoId)) {
+        try {
+          const offlineUrl = await DownloadsService.getOfflineAudioUrl(videoId);
+          if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+            return;
           }
-          ytPlayerRef.current.setPlaybackRate(1.0);
-
-          // Item #111: Dispara a faixa pendente caso o usuário tenha clicado antes do IFrame estar pronto
-          if (currentVideoIdRef.current && isPlayingRef.current && activeEngineRef.current === "iframe") {
-            playIframeVideo(currentVideoIdRef.current, currentTimeRef.current);
-          }
-        },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onStateChange: (event: any) => {
-          if (activeEngineRef.current !== "iframe") return;
-
-          if (event.data === 1) { // PLAYING
-            isSeekingRef.current = false;
-            clearTransitionGuard();
-            activeLoadedVideoIdRef.current = currentVideoIdRef.current;
-            isPlayingRef.current = true;
-            setIsPlaying(true);
-            setLoadingTrackId(null);
-            ytPlayerRef.current.setPlaybackRate(1.0);
-            const dur = ytPlayerRef.current.getDuration();
-            if (dur) setDuration(dur);
-            if (currentVideoIdRef.current) {
-              PerformanceTelemetry.endTrackTransition(currentVideoIdRef.current);
-            }
-          } else if (event.data === 2) { // PAUSED
-            // Ignora eventos transitórios de pausa disparados pelo IFrame ao trocar de faixa ou durante seek
-            if ((isSeekingRef.current || isTransitioningTrackRef.current) && isPlayingRef.current) {
+          if (offlineUrl) {
+            activeEngineRef.current = "native";
+            if (ytPlayerRef.current) {
               try {
-                ytPlayerRef.current.playVideo();
+                ytPlayerRef.current.pauseVideo();
+                ytPlayerRef.current.mute();
               } catch {
                 // ignore
               }
+            }
+
+            nativeAudioEngine.setNormalizeVolume(normalizeVolumeRef.current);
+            nativeAudioEngine.load(offlineUrl, videoId, null);
+            if (seekSec > 0) {
+              nativeAudioEngine.seek(seekSec);
+            }
+            const userVol = isMutedRef.current ? 0 : volumeRef.current;
+            const initialVol = !shouldFadeInCurrentTrackRef.current ? userVol : 0;
+            nativeAudioEngine.setVolume(initialVol);
+            lastAppliedNativeVolumeRef.current = initialVol;
+
+            await nativeAudioEngine.play();
+            if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
               return;
             }
-            isPlayingRef.current = false;
-            setIsPlaying(false);
-          } else if (event.data === 0) { // ENDED -> Autoplay next
-            isSeekingRef.current = false;
+            activeLoadedVideoIdRef.current = videoId;
+            PerformanceTelemetry.endTrackTransition(videoId);
             clearTransitionGuard();
-            isPlayingRef.current = false;
-            setIsPlaying(false);
-            onTrackEndedRef.current();
+            isPlayingRef.current = true;
+            setIsPlaying(true);
+            setLoadingTrackId(null);
+            return;
           }
-        },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        onError: (err: any) => {
-          if (activeEngineRef.current !== "iframe") return;
-          console.error("YouTube Player Error:", err);
-          clearTransitionGuard();
-          setLoadingTrackId(null);
-          isPlayingRef.current = false;
-          setIsPlaying(false);
-          onTrackErrorRef.current("Não foi possível reproduzir esta faixa. Avançando para a próxima...");
-          onTrackEndedRef.current();
-        },
-      },
-    });
-  }
-
-  function playIframeVideo(videoId: string, seekSec = 0, isManual = false) {
-    if (currentVideoIdRef.current !== videoId) return;
-
-    startTransitionGuard();
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-    setLoadingTrackId(videoId);
-
-    if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === "function") {
-      if (isMutedRef.current) {
-        ytPlayerRef.current.mute();
-      } else {
-        ytPlayerRef.current.unMute();
+        } catch (err) {
+          if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+            return;
+          }
+          console.warn(`[useYouTubePlayer] Falha ao reproduzir áudio offline para ${videoId}, caindo em fallback online:`, err);
+          DownloadsService.revokeOfflineAudioUrl?.(videoId);
+        }
       }
-      const userVol = Math.round(volumeRef.current * 100);
-      const targetVol = (isManual || crossfadeSecondsRef.current <= 0) ? userVol : 0;
-      ytPlayerRef.current.setVolume(targetVol);
-      lastAppliedVolumeRef.current = targetVol;
-      ytPlayerRef.current.loadVideoById(videoId, seekSec);
-      ytPlayerRef.current.setPlaybackRate(1.0);
-      ytPlayerRef.current.playVideo();
-      // Item #112: setLoadingTrackId(null) só é acionado quando event.data === 1 (PLAYING) ou onError
-    } else {
-      // Item #113: Polling resiliente de até 3.5 segundos aguardando o IFrame estar pronto
-      let attempts = 0;
-      const maxAttempts = 35; // 35 * 100ms = 3.5s
-      const checkTimer = window.setInterval(() => {
-        attempts++;
-        if (currentVideoIdRef.current !== videoId) {
-          window.clearInterval(checkTimer);
-          return;
-        }
 
-        if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === "function") {
-          window.clearInterval(checkTimer);
-          startTransitionGuard();
-          if (isMutedRef.current) {
+      if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+        return;
+      }
+
+      // Se a aplicação está sem conexão com a internet (real ou simulada) e a faixa não está baixada:
+      if (!NetworkService.isOnline()) {
+        clearTransitionGuard();
+        isPlayingRef.current = false;
+        setIsPlaying(false);
+        setLoadingTrackId(null);
+        if (activeEngineRef.current === "native") {
+          nativeAudioEngine.stop();
+        } else if (ytPlayerRef.current) {
+          try {
+            ytPlayerRef.current.stopVideo();
+          } catch {
+            // ignore
+          }
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: {
+                message: "Faixa indisponível offline: Baixe a música para ouvir sem conexão.",
+              },
+            })
+          );
+        }
+        return;
+      }
+
+      // 1. Resolução Síncrona Imediata (0ms) se o stream nativo já estiver em cache
+      const instantCached = getCachedStreamInfo(videoId);
+      if (instantCached && instantCached.stream_url) {
+        activeEngineRef.current = "native";
+        if (ytPlayerRef.current) {
+          try {
+            ytPlayerRef.current.pauseVideo();
             ytPlayerRef.current.mute();
-          } else {
-            ytPlayerRef.current.unMute();
+          } catch {
+            // ignore
           }
-          const userVol = Math.round(volumeRef.current * 100);
-          const targetVol = (isManual || crossfadeSecondsRef.current <= 0) ? userVol : 0;
-          ytPlayerRef.current.setVolume(targetVol);
-          lastAppliedVolumeRef.current = targetVol;
-          ytPlayerRef.current.loadVideoById(videoId, seekSec);
-          ytPlayerRef.current.setPlaybackRate(1.0);
-          ytPlayerRef.current.playVideo();
-          isPlayingRef.current = true;
-          setIsPlaying(true);
-        } else if (attempts >= maxAttempts) {
-          window.clearInterval(checkTimer);
-          clearTransitionGuard();
-          setLoadingTrackId(null);
-          onTrackErrorRef.current("Não foi possível inicializar o reprodutor de vídeo. Tentando próxima faixa...");
-          onTrackEndedRef.current();
         }
-      }, 100);
-    }
-  }
 
-  async function loadAndPlayVideo(videoId: string, seekSec = 0, isManual = false) {
-    const requestId = ++loadRequestIdRef.current;
-    setLoadingTrackId(videoId);
-    PerformanceTelemetry.startTrackTransition(videoId, currentVideoIdRef.current);
-    currentVideoIdRef.current = videoId;
+        nativeAudioEngine.setNormalizeVolume(normalizeVolumeRef.current);
+        nativeAudioEngine.load(instantCached.stream_url, videoId, instantCached.loudness_db);
+        if (seekSec > 0) {
+          nativeAudioEngine.seek(seekSec);
+        }
+        const userVol = isMutedRef.current ? 0 : volumeRef.current;
+        const initialVol = !shouldFadeInCurrentTrackRef.current ? userVol : 0;
+        nativeAudioEngine.setVolume(initialVol);
+        lastAppliedNativeVolumeRef.current = initialVol;
+        if (instantCached.duration_seconds) {
+          setDuration(instantCached.duration_seconds);
+        }
 
-    // Reseta imediatamente o progresso no milissegundo do clique (elimina a barra congelada no tempo anterior)
-    activeLoadedVideoIdRef.current = null;
-    setCurrentTime(seekSec);
-    currentTimeRef.current = seekSec;
-    setDuration(0);
-
-    // Feedback otimista imediato sem oscilar Play -> Pause -> Play
-    startTransitionGuard();
-    isPlayingRef.current = true;
-    setIsPlaying(true);
-
-    if (rapidSkipTimerRef.current !== null) {
-      window.clearTimeout(rapidSkipTimerRef.current);
-      rapidSkipTimerRef.current = null;
-    }
-
-    // 0. Modo Offline / Híbrido Local (Item 6.2 & 118): Se a faixa está baixada em disco, toca instantaneamente com fallback defensivo
-    if (DownloadsService.isDownloaded(videoId)) {
-      try {
-        const offlineUrl = await DownloadsService.getOfflineAudioUrl(videoId);
-        if (offlineUrl && requestId === loadRequestIdRef.current && currentVideoIdRef.current === videoId) {
-          activeEngineRef.current = "native";
-          if (ytPlayerRef.current) {
-            try {
-              ytPlayerRef.current.pauseVideo();
-              ytPlayerRef.current.mute();
-            } catch {
-              // ignore
-            }
-          }
-
-          nativeAudioEngine.setNormalizeVolume(SettingsService.getSetting("normalizeVolume"));
-          nativeAudioEngine.load(offlineUrl, videoId, null);
-          if (seekSec > 0) {
-            nativeAudioEngine.seek(seekSec);
-          }
-          const userVol = isMutedRef.current ? 0 : volumeRef.current;
-          const initialVol = (isManual || crossfadeSecondsRef.current <= 0) ? userVol : 0;
-          nativeAudioEngine.setVolume(initialVol);
-
+        try {
           await nativeAudioEngine.play();
           if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
-            nativeAudioEngine.stop();
             return;
           }
           activeLoadedVideoIdRef.current = videoId;
@@ -480,129 +619,94 @@ export function useYouTubePlayer({
           setIsPlaying(true);
           setLoadingTrackId(null);
           return;
+        } catch (err) {
+          if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+            return;
+          }
+          console.warn("[useYouTubePlayer] Falha no stream nativo em cache, acionando fallback para IFrame:", err);
+          nativeAudioEngine.stop();
         }
-      } catch (err) {
-        console.warn(`[useYouTubePlayer] Falha ao reproduzir áudio offline para ${videoId}, caindo em fallback online:`, err);
-        DownloadsService.revokeOfflineAudioUrl?.(videoId);
       }
-    }
 
-    // Se a aplicação está sem conexão com a internet (real ou simulada) e a faixa não está baixada:
-    if (!NetworkService.isOnline()) {
-      clearTransitionGuard();
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-      setLoadingTrackId(null);
+      // 2. Se o stream nativo não está em cache e o motor anterior era nativo, encerra o áudio nativo
       if (activeEngineRef.current === "native") {
         nativeAudioEngine.stop();
-      } else if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.stopVideo();
-        } catch {
-          // ignore
-        }
-      }
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(
-          new CustomEvent("tetplayer:toast", {
-            detail: {
-              message: "Faixa indisponível offline: Baixe a música para ouvir sem conexão.",
-            },
-          })
-        );
-      }
-      return;
-    }
-
-    // 1. Resolução Síncrona Imediata (0ms) se o stream nativo já estiver em cache
-    const instantCached = getCachedStreamInfo(videoId);
-    if (instantCached && instantCached.stream_url) {
-      activeEngineRef.current = "native";
-      if (ytPlayerRef.current) {
-        try {
-          ytPlayerRef.current.pauseVideo();
-          ytPlayerRef.current.mute();
-        } catch {
-          // ignore
-        }
       }
 
-      nativeAudioEngine.setNormalizeVolume(SettingsService.getSetting("normalizeVolume"));
-      nativeAudioEngine.load(instantCached.stream_url, videoId, instantCached.loudness_db);
-      if (seekSec > 0) {
-        nativeAudioEngine.seek(seekSec);
-      }
-      const userVol = isMutedRef.current ? 0 : volumeRef.current;
-      const initialVol = (isManual || crossfadeSecondsRef.current <= 0) ? userVol : 0;
-      nativeAudioEngine.setVolume(initialVol);
-      if (instantCached.duration_seconds) {
-        setDuration(instantCached.duration_seconds);
-      }
+      // 3. Fallback Instantâneo para o IFrame Player do YouTube:
+      activeEngineRef.current = "iframe";
+      playIframeVideo(videoId, seekSec, isManual);
 
-      try {
-        await nativeAudioEngine.play();
-        if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
-          nativeAudioEngine.stop();
-          return;
-        }
-        activeLoadedVideoIdRef.current = videoId;
-        PerformanceTelemetry.endTrackTransition(videoId);
-        clearTransitionGuard();
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-        setLoadingTrackId(null);
-        return;
-      } catch (err) {
-        if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
-          return;
-        }
-        console.warn("[useYouTubePlayer] Falha no stream nativo em cache, acionando fallback para IFrame:", err);
-        nativeAudioEngine.stop();
-      }
-    }
+      // 4. Em background, busca os dados da faixa para popular o cache de futuras execuções
+      fetchStreamInfoCached(videoId, 1000).catch(() => {});
+    },
+    [clearTransitionGuard, startTransitionGuard, playIframeVideo]
+  );
 
-    // 2. Se o stream nativo não está em cache e o motor anterior era nativo, encerra o áudio nativo
-    if (activeEngineRef.current === "native") {
-      nativeAudioEngine.stop();
-    }
-
-    // 3. Fallback Instantâneo para o IFrame Player do YouTube:
-    // Dispara loadVideoById IMEDIATAMENTE no milissegundo 0 sem esperar timeouts nem debounces artificiais
-    activeEngineRef.current = "iframe";
-    playIframeVideo(videoId, seekSec, isManual);
-
-    // 4. Em background, busca os dados da faixa para popular o cache de futuras execuções
-    fetchStreamInfoCached(videoId, 1000).catch(() => {});
-  }
-
-  const togglePlayPause = useCallback(() => {
+  const playPlayback = useCallback(() => {
     clearTransitionGuard();
     if (activeEngineRef.current === "native") {
-      if (isPlayingRef.current) {
-        nativeAudioEngine.pause();
-        isPlayingRef.current = false;
-        setIsPlaying(false);
-      } else {
-        nativeAudioEngine.play().catch(console.error);
-        isPlayingRef.current = true;
-        setIsPlaying(true);
-      }
-      return;
-    }
-
-    if (!ytPlayerRef.current) return;
-    if (isPlayingRef.current) {
-      ytPlayerRef.current.pauseVideo();
-      isPlayingRef.current = false;
-      setIsPlaying(false);
-    } else {
-      ytPlayerRef.current.playVideo();
+      nativeAudioEngine.play().catch(console.error);
       isPlayingRef.current = true;
       setIsPlaying(true);
+      return;
     }
+    if (!ytPlayerRef.current) return;
+    ytPlayerRef.current.playVideo();
+    isPlayingRef.current = true;
+    setIsPlaying(true);
   }, [clearTransitionGuard]);
 
+  const pausePlayback = useCallback(() => {
+    clearTransitionGuard();
+    if (activeEngineRef.current === "native") {
+      nativeAudioEngine.pause();
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      return;
+    }
+    if (!ytPlayerRef.current) return;
+    ytPlayerRef.current.pauseVideo();
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+  }, [clearTransitionGuard]);
+
+  const stopPlayback = useCallback(() => {
+    loadRequestIdRef.current += 1;
+    clearTransitionGuard();
+    shouldFadeInCurrentTrackRef.current = false;
+    currentVideoIdRef.current = null;
+    activeLoadedVideoIdRef.current = null;
+    if (iframeCheckTimerRef.current !== null) {
+      window.clearInterval(iframeCheckTimerRef.current);
+      iframeCheckTimerRef.current = null;
+    }
+    nativeAudioEngine.stop();
+    if (ytPlayerRef.current) {
+      try {
+        ytPlayerRef.current.stopVideo();
+      } catch {
+        // ignore
+      }
+    }
+    isPlayingRef.current = false;
+    setIsPlaying(false);
+    setLoadingTrackId(null);
+    setCurrentTime(0);
+    currentTimeRef.current = 0;
+    setDuration(0);
+  }, [clearTransitionGuard]);
+
+  const togglePlayPause = useCallback(() => {
+    if (isPlayingRef.current) {
+      pausePlayback();
+    } else {
+      playPlayback();
+    }
+  }, [pausePlayback, playPlayback]);
+
   const seekTo = useCallback((seconds: number) => {
+    shouldFadeInCurrentTrackRef.current = false;
     const dur = durationRef.current;
     const clamped = Math.max(0, Math.min(seconds, dur || 99999));
     setCurrentTime(clamped);
@@ -653,6 +757,7 @@ export function useYouTubePlayer({
 
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.setVolume(clamped);
+      lastAppliedNativeVolumeRef.current = clamped;
     } else {
       const targetVol = Math.round(clamped * 100);
       if (ytPlayerRef.current && typeof ytPlayerRef.current.setVolume === "function") {
@@ -674,6 +779,7 @@ export function useYouTubePlayer({
       }
       if (activeEngineRef.current === "native") {
         nativeAudioEngine.setVolume(volumeRef.current);
+        lastAppliedNativeVolumeRef.current = volumeRef.current;
       } else if (ytPlayerRef.current) {
         ytPlayerRef.current.unMute();
         const target = Math.round(volumeRef.current * 100);
@@ -690,6 +796,7 @@ export function useYouTubePlayer({
       }
       if (activeEngineRef.current === "native") {
         nativeAudioEngine.setVolume(0);
+        lastAppliedNativeVolumeRef.current = 0;
       } else if (ytPlayerRef.current) {
         ytPlayerRef.current.mute();
         lastAppliedVolumeRef.current = 0;
@@ -698,15 +805,18 @@ export function useYouTubePlayer({
   }, []);
 
   const restartCurrentTrack = useCallback(() => {
+    shouldFadeInCurrentTrackRef.current = false;
     setCurrentTime(0);
     currentTimeRef.current = 0;
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.seek(0);
       nativeAudioEngine.play().catch(console.error);
+      isPlayingRef.current = true;
       setIsPlaying(true);
     } else if (ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === "function") {
       ytPlayerRef.current.seekTo(0, true);
       ytPlayerRef.current.playVideo();
+      isPlayingRef.current = true;
       setIsPlaying(true);
     }
   }, []);
@@ -721,6 +831,9 @@ export function useYouTubePlayer({
     isMuted,
     loadingTrackId,
     loadAndPlayVideo,
+    playPlayback,
+    pausePlayback,
+    stopPlayback,
     togglePlayPause,
     seekTo,
     changeVolume,

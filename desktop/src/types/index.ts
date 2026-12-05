@@ -5,7 +5,6 @@ export interface AuthSession {
   avatar_url?: string | null;
   browser?: string;
   profile?: string;
-  sapisid?: string;
 }
 
 export interface Track {
@@ -104,10 +103,46 @@ export type RepeatMode = "off" | "all" | "one";
 export type NowPlayingTab = "queue" | "lyrics";
 export type ActiveTab = "library" | "search" | "stats";
 
+export interface YouTubePlayerEvent {
+  data: number;
+  target?: YouTubePlayerInstance;
+}
+
+export interface YouTubePlayerInstance {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  stopVideo: () => void;
+  loadVideoById: (videoId: string, startSeconds?: number) => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  setVolume: (volume: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  setPlaybackRate: (rate: number) => void;
+  getPlayerState: () => number;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+}
+
+export interface YouTubeNamespace {
+  Player: new (
+    elementId: string,
+    options: {
+      height: string;
+      width: string;
+      videoId: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: () => void;
+        onStateChange?: (event: YouTubePlayerEvent) => void;
+        onError?: (event: YouTubePlayerEvent) => void;
+      };
+    }
+  ) => YouTubePlayerInstance;
+}
+
 declare global {
   interface Window {
     onYouTubeIframeAPIReady?: () => void;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    YT?: any;
+    YT?: YouTubeNamespace;
   }
 }

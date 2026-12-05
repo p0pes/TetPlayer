@@ -2,9 +2,14 @@ pub mod auth;
 pub mod stats;
 pub mod ytm;
 
-use auth::{clear_saved_google_session, load_saved_google_session, save_google_session, AuthSession};
+use auth::{
+    clear_saved_google_session, load_saved_google_session, save_google_session, AuthSession,
+    PublicAuthStatus, GOOGLE_AUTH_CACHE_KEY,
+};
 use stats::PlaybackStats;
-use std::sync::Mutex;
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
@@ -23,17 +28,82 @@ use ytm::{
 };
 
 pub struct AppState {
-    pub session: Mutex<AuthSession>,
+    pub session: RwLock<Arc<AuthSession>>,
+    pub active_downloads: Arc<Mutex<HashSet<String>>>,
+}
+
+impl AppState {
+    fn read_session(&self) -> Arc<AuthSession> {
+        self.session
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn write_session(&self, session: AuthSession) {
+        let mut guard = self.session.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Arc::new(session);
+    }
+}
+
+struct ActiveDownloadGuard {
+    active_downloads: Arc<Mutex<HashSet<String>>>,
+    video_id: String,
+}
+
+impl Drop for ActiveDownloadGuard {
+    fn drop(&mut self) {
+        let mut guard = self
+            .active_downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        guard.remove(&self.video_id);
+    }
+}
+
+fn validate_video_id(id: &str) -> Result<&str, String> {
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err("Identificador de faixa inválido.".to_string());
+    }
+    Ok(id)
+}
+
+fn is_protected_cache_key(key: &str) -> bool {
+    key == GOOGLE_AUTH_CACHE_KEY
+}
+
+fn parse_content_range_total(header_val: Option<&reqwest::header::HeaderValue>) -> Option<u64> {
+    let raw = header_val?.to_str().ok()?;
+    let total_part = raw.split('/').nth(1)?.trim();
+    if total_part == "*" {
+        return None;
+    }
+    total_part.parse::<u64>().ok()
+}
+
+static LOGIN_POLL_GEN: AtomicU64 = AtomicU64::new(0);
+static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn get_auth_status(state: State<'_, AppState>) -> PublicAuthStatus {
+    let session = state.read_session();
+    PublicAuthStatus::from(session.as_ref())
 }
 
 #[tauri::command]
-fn get_auth_status(state: State<'_, AppState>) -> AuthSession {
-    state.session.lock().unwrap().clone()
-}
-
-#[tauri::command]
-async fn refresh_auth(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<AuthSession, String> {
-    let mut session = load_saved_google_session().unwrap_or_default();
+async fn refresh_auth(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<PublicAuthStatus, String> {
+    let mut session = tokio::task::spawn_blocking(load_saved_google_session)
+        .await
+        .map_err(|e| format!("Erro ao carregar sessão salva: {e}"))?
+        .unwrap_or_default();
     if session.is_authenticated {
         let (name, email, avatar) = ytm::fetch_account_info(&session).await;
         if let Some(n) = name {
@@ -45,11 +115,13 @@ async fn refresh_auth(app: tauri::AppHandle, state: State<'_, AppState>) -> Resu
         if avatar.is_some() {
             session.avatar_url = avatar;
         }
-        let _ = save_google_session(&session);
+        let session_to_save = session.clone();
+        let _ = tokio::task::spawn_blocking(move || save_google_session(&session_to_save)).await;
     }
-    *state.session.lock().unwrap() = session.clone();
-    let _ = app.emit("auth-changed", &session);
-    Ok(session)
+    let public_status = PublicAuthStatus::from(&session);
+    state.write_session(session);
+    let _ = app.emit("auth-changed", &public_status);
+    Ok(public_status)
 }
 
 #[tauri::command]
@@ -71,19 +143,24 @@ async fn start_google_login(app: tauri::AppHandle, _state: State<'_, AppState>) 
         .min_inner_size(400.0, 500.0)
         .center()
         .resizable(true)
+        .incognito(true)
         .visible(true)
         .build()
         .map_err(|e| format!("Falha ao criar janela de login do Google: {e}"))?;
 
     let _ = window.set_focus();
 
+    let my_poll_gen = LOGIN_POLL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app_handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut attempts = 0;
         let mut on_ytm_ticks = 0;
-        while attempts < 750 {
+        while attempts < 750 && LOGIN_POLL_GEN.load(Ordering::SeqCst) == my_poll_gen {
             tokio::time::sleep(std::time::Duration::from_millis(800)).await;
             attempts += 1;
+            if LOGIN_POLL_GEN.load(Ordering::SeqCst) != my_poll_gen {
+                break;
+            }
 
             let win = match app_handle.get_webview_window("google_login") {
                 Some(w) => w,
@@ -130,11 +207,6 @@ async fn start_google_login(app: tauri::AppHandle, _state: State<'_, AppState>) 
                 let has_psid = merged_cookies.contains_key("__Secure-3PSID")
                     || merged_cookies.contains_key("SID");
 
-                // CRÍTICO: Não fecha a janela prematuramente na tela accounts.google.com!
-                // Requer expressamente:
-                // 1. Navegação completa até music.youtube.com
-                // 2. Presença do cookie LOGIN_INFO (definido pelo YouTube)
-                // 3. Credenciais completas de autenticação (SAPISID + PSID/SID)
                 if is_on_ytm && has_login_info && has_sapisid && has_psid {
                     let sapisid = merged_cookies
                         .get("SAPISID")
@@ -160,9 +232,10 @@ async fn start_google_login(app: tauri::AppHandle, _state: State<'_, AppState>) 
                     };
 
                     let (name, email, avatar) = ytm::fetch_account_info(&session).await;
+                    if LOGIN_POLL_GEN.load(Ordering::SeqCst) != my_poll_gen {
+                        break;
+                    }
 
-                    // Conclui apenas se a API do YouTube Music validou o perfil
-                    // ou após aguardar estabilização do redirecionamento
                     if name.is_some() || email.is_some() || on_ytm_ticks >= 4 {
                         if let Some(n) = name {
                             session.user_name = Some(n);
@@ -170,12 +243,14 @@ async fn start_google_login(app: tauri::AppHandle, _state: State<'_, AppState>) 
                         session.email = email;
                         session.avatar_url = avatar;
 
-                        let _ = save_google_session(&session);
+                        let session_to_save = session.clone();
+                        let _ = tokio::task::spawn_blocking(move || save_google_session(&session_to_save)).await;
 
+                        let public_status = PublicAuthStatus::from(&session);
                         let app_state: State<AppState> = app_handle.state();
-                        *app_state.session.lock().unwrap() = session.clone();
+                        app_state.write_session(session);
 
-                        let _ = app_handle.emit("auth-changed", &session);
+                        let _ = app_handle.emit("auth-changed", &public_status);
 
                         let _ = win.close();
                         break;
@@ -190,12 +265,15 @@ async fn start_google_login(app: tauri::AppHandle, _state: State<'_, AppState>) 
 
 #[tauri::command]
 async fn logout_google(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let _ = clear_saved_google_session();
+    LOGIN_POLL_GEN.fetch_add(1, Ordering::SeqCst);
+    let _ = tokio::task::spawn_blocking(clear_saved_google_session).await;
     let empty = AuthSession::default();
-    *state.session.lock().unwrap() = empty.clone();
-    let _ = app.emit("auth-changed", &empty);
+    let public_empty = PublicAuthStatus::from(&empty);
+    state.write_session(empty);
+    let _ = app.emit("auth-changed", &public_empty);
 
     if let Some(win) = app.get_webview_window("google_login") {
+        let _ = win.clear_all_browsing_data();
         let _ = win.close();
     }
 
@@ -204,19 +282,19 @@ async fn logout_google(app: tauri::AppHandle, state: State<'_, AppState>) -> Res
 
 #[tauri::command]
 async fn search_tracks(state: State<'_, AppState>, query: String) -> Result<Vec<Track>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     search_music(&session, &query).await
 }
 
 #[tauri::command]
 async fn get_quick_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     get_home_recommendations(&session).await
 }
 
 #[tauri::command]
 async fn get_user_playlists(state: State<'_, AppState>) -> Result<Vec<Playlist>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_user_playlists(&session).await
 }
 
@@ -225,7 +303,7 @@ async fn get_playlist_tracks(
     state: State<'_, AppState>,
     playlist_id: String,
 ) -> Result<Vec<Track>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_playlist_tracks(&session, &playlist_id).await
 }
 
@@ -236,7 +314,7 @@ async fn create_playlist(
     description: Option<String>,
     privacy_status: Option<String>,
 ) -> Result<Playlist, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_create_playlist(&session, &title, description.as_deref(), privacy_status.as_deref()).await
 }
 
@@ -246,7 +324,7 @@ async fn add_track_to_playlist(
     playlist_id: String,
     video_id: String,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_add_track_to_playlist(&session, &playlist_id, &video_id).await
 }
 
@@ -257,7 +335,7 @@ async fn remove_track_from_playlist(
     video_id: String,
     set_video_id: Option<String>,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_remove_track_from_playlist(&session, &playlist_id, &video_id, set_video_id.as_deref()).await
 }
 
@@ -268,7 +346,7 @@ async fn edit_playlist_metadata(
     title: String,
     description: Option<String>,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_edit_playlist_metadata(&session, &playlist_id, &title, description.as_deref()).await
 }
 
@@ -277,7 +355,7 @@ async fn delete_playlist(
     state: State<'_, AppState>,
     playlist_id: String,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_delete_playlist(&session, &playlist_id).await
 }
 
@@ -290,7 +368,7 @@ async fn reorder_playlist_track(
     predecessor_set_video_id: Option<String>,
     was_adjacent_to_end: bool,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_reorder_playlist_track(
         &session,
         &playlist_id,
@@ -307,7 +385,7 @@ async fn like_track(
     state: State<'_, AppState>,
     video_id: String,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_like_track(&session, &video_id).await
 }
 
@@ -316,13 +394,13 @@ async fn unlike_track(
     state: State<'_, AppState>,
     video_id: String,
 ) -> Result<(), String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     api_unlike_track(&session, &video_id).await
 }
 
 #[tauri::command]
 async fn get_user_albums(state: State<'_, AppState>) -> Result<Vec<Album>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_user_albums(&session).await
 }
 
@@ -331,7 +409,7 @@ async fn get_album_details(
     state: State<'_, AppState>,
     browse_id: String,
 ) -> Result<AlbumDetail, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_album_details(&session, &browse_id).await
 }
 
@@ -340,7 +418,7 @@ async fn search_album_by_name(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Option<Album>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_search_album_by_name(&session, &query).await
 }
 
@@ -349,7 +427,7 @@ async fn search_albums(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<Vec<Album>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_search_albums(&session, &query).await
 }
 
@@ -359,7 +437,7 @@ async fn get_artist_details(
     artist_id: Option<String>,
     artist_name: Option<String>,
 ) -> Result<ArtistDetail, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_artist_details(&session, artist_id.as_deref(), artist_name.as_deref()).await
 }
 
@@ -368,7 +446,7 @@ async fn get_radio_tracks(
     state: State<'_, AppState>,
     video_id: String,
 ) -> Result<Vec<Track>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_radio_tracks(&session, &video_id).await
 }
 
@@ -377,7 +455,7 @@ async fn get_stream_info(
     state: State<'_, AppState>,
     video_id: String,
 ) -> Result<Option<StreamInfo>, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_stream_info(&session, &video_id).await
 }
 
@@ -388,67 +466,97 @@ async fn get_track_lyrics(
     artist: String,
     video_id: String,
 ) -> Result<LyricsData, String> {
-    let session = { state.session.lock().unwrap().clone() };
+    let session = state.read_session();
     fetch_lyrics(&session, &title, &artist, &video_id).await
 }
 
-// Stats commands (SQLite)
+// Stats & Cache commands (SQLite — executados fora da Main Thread via spawn_blocking)
 #[tauri::command]
-fn record_track_played(track: Track) -> Result<(), String> {
-    stats::record_track(
-        &track.id,
-        &track.title,
-        &track.artist,
-        track.album.as_deref(),
-        track.duration_seconds,
-        track.artwork_url.as_deref(),
-    )
+async fn record_track_played(track: Track) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        stats::record_track(
+            &track.id,
+            &track.title,
+            &track.artist,
+            track.album.as_deref(),
+            track.duration_seconds,
+            track.artwork_url.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao registrar faixa: {e}"))?
 }
 
 #[tauri::command]
-fn get_playback_stats(timeframe_days: Option<i64>) -> Result<PlaybackStats, String> {
-    stats::query_stats(timeframe_days)
+async fn get_playback_stats(timeframe_days: Option<i64>) -> Result<PlaybackStats, String> {
+    tokio::task::spawn_blocking(move || stats::query_stats(timeframe_days))
+        .await
+        .map_err(|e| format!("Erro interno ao consultar estatísticas: {e}"))?
 }
 
 #[tauri::command]
-fn clear_playback_stats() -> Result<(), String> {
-    stats::clear_stats()
+async fn clear_playback_stats() -> Result<(), String> {
+    tokio::task::spawn_blocking(stats::clear_stats)
+        .await
+        .map_err(|e| format!("Erro interno ao limpar estatísticas: {e}"))?
 }
 
 #[tauri::command]
-fn save_to_db_cache(key: String, value: String) -> Result<(), String> {
-    stats::set_cache_entry(&key, &value)
+async fn save_to_db_cache(key: String, value: String) -> Result<(), String> {
+    if is_protected_cache_key(&key) {
+        return Err("Acesso negado à chave interna protegida.".to_string());
+    }
+    tokio::task::spawn_blocking(move || stats::set_cache_entry(&key, &value))
+        .await
+        .map_err(|e| format!("Erro interno ao salvar cache: {e}"))?
 }
 
 #[tauri::command]
-fn get_from_db_cache(key: String) -> Result<Option<String>, String> {
-    stats::get_cache_entry(&key)
+async fn get_from_db_cache(key: String) -> Result<Option<String>, String> {
+    if is_protected_cache_key(&key) {
+        return Err("Acesso negado à chave interna protegida.".to_string());
+    }
+    tokio::task::spawn_blocking(move || stats::get_cache_entry(&key))
+        .await
+        .map_err(|e| format!("Erro interno ao ler cache: {e}"))?
 }
 
 #[tauri::command]
-fn delete_from_db_cache(key: String) -> Result<(), String> {
-    stats::delete_cache_entry(&key)
+async fn delete_from_db_cache(key: String) -> Result<(), String> {
+    if is_protected_cache_key(&key) {
+        return Err("Acesso negado à chave interna protegida.".to_string());
+    }
+    tokio::task::spawn_blocking(move || stats::delete_cache_entry(&key))
+        .await
+        .map_err(|e| format!("Erro interno ao excluir cache: {e}"))?
 }
 
 #[tauri::command]
-fn clear_all_db_cache() -> Result<(), String> {
-    stats::clear_all_cache()
+async fn clear_all_db_cache(preserved_keys: Option<Vec<String>>) -> Result<(), String> {
+    let keys = preserved_keys.unwrap_or_default();
+    tokio::task::spawn_blocking(move || stats::clear_all_cache_except(&keys))
+        .await
+        .map_err(|e| format!("Erro interno ao limpar cache: {e}"))?
 }
 
 #[tauri::command]
-fn get_app_storage_info() -> Result<serde_json::Value, String> {
-    let storage_dir = stats::get_app_storage_dir();
-    let music_dir = storage_dir.join("music");
-    let db_path = stats::get_db_path();
+async fn get_app_storage_info() -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(|| {
+        let storage_dir = stats::get_app_storage_dir();
+        let music_dir = storage_dir.join("music");
+        let db_path = stats::get_db_path();
 
-    let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
 
-    Ok(serde_json::json!({
-        "storageDir": storage_dir.to_string_lossy(),
-        "musicDir": music_dir.to_string_lossy(),
-        "dbPath": db_path.to_string_lossy(),
-        "dbSizeBytes": db_size,
-    }))
+        Ok(serde_json::json!({
+            "storageDir": storage_dir.to_string_lossy(),
+            "musicDir": music_dir.to_string_lossy(),
+            "dbPath": db_path.to_string_lossy(),
+            "dbSizeBytes": db_size,
+        }))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao obter informações de armazenamento: {e}"))?
 }
 
 #[tauri::command]
@@ -483,8 +591,24 @@ async fn download_track(
     state: State<'_, AppState>,
     track: Track,
 ) -> Result<stats::DownloadedTrack, String> {
-    let session = state.session.lock().unwrap().clone();
-    let stream_info = fetch_stream_info(&session, &track.id)
+    let video_id = validate_video_id(&track.id)?.to_string();
+
+    {
+        let mut active = state
+            .active_downloads
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if !active.insert(video_id.clone()) {
+            return Err("Download desta faixa já está em andamento.".to_string());
+        }
+    }
+    let _active_guard = ActiveDownloadGuard {
+        active_downloads: state.active_downloads.clone(),
+        video_id: video_id.clone(),
+    };
+
+    let session = state.read_session();
+    let stream_info = fetch_stream_info(&session, &video_id)
         .await?
         .ok_or_else(|| "Não foi possível obter fluxo de áudio direto para download offline desta faixa.".to_string())?;
 
@@ -501,75 +625,107 @@ async fn download_track(
 
     let storage_dir = stats::get_app_storage_dir();
     let music_dir = storage_dir.join("music");
-    let _ = std::fs::create_dir_all(&music_dir);
-    let file_name = format!("{}.{ext}", track.id);
+    let _ = tokio::fs::create_dir_all(&music_dir).await;
+    let file_name = format!("{video_id}.{ext}");
     let dest_path = music_dir.join(&file_name);
-    let temp_path = music_dir.join(format!("{}.{ext}.part", track.id));
-
-    let mut resp = ytm::DOWNLOAD_CLIENT
-        .get(&stream_url)
-        .header(reqwest::header::RANGE, "bytes=0-")
-        .header(reqwest::header::ACCEPT_ENCODING, "identity")
-        .header(
-            reqwest::header::USER_AGENT,
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
-        )
-        .send()
-        .await
-        .map_err(|e| format!("Falha ao conectar no stream de download: {e}"))?;
-
-    if !resp.status().is_success() && resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err(format!("Servidor de áudio retornou status {}", resp.status()));
+    if dest_path.parent() != Some(music_dir.as_path()) {
+        return Err("Caminho de destino inválido para download.".to_string());
     }
+    let temp_path = music_dir.join(format!("{video_id}.{ext}.part"));
 
-    let total_bytes = resp.content_length().unwrap_or(0);
     let mut file = tokio::fs::File::create(&temp_path)
         .await
         .map_err(|e| format!("Falha ao criar arquivo temporário de áudio offline: {e}"))?;
 
     let mut downloaded_bytes: u64 = 0;
+    let mut total_bytes: u64 = 0;
     let mut last_emitted_percent: u8 = 0;
 
     let _ = app.emit(
         "download-progress",
         DownloadProgressPayload {
-            video_id: track.id.clone(),
+            video_id: video_id.clone(),
             percent: 0,
             downloaded_bytes: 0,
-            total_bytes,
+            total_bytes: 0,
             status: "downloading".to_string(),
         },
     );
 
     use tokio::io::AsyncWriteExt;
     let stream_res: Result<(), String> = async {
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| format!("Falha ao receber pedaço do áudio: {e}"))?
-        {
-            file.write_all(&chunk)
+        const MAX_RANGE_REQUESTS: usize = 128;
+        for _ in 0..MAX_RANGE_REQUESTS {
+            let range_header = format!("bytes={downloaded_bytes}-");
+            let mut resp = ytm::DOWNLOAD_CLIENT
+                .get(&stream_url)
+                .header(reqwest::header::RANGE, range_header)
+                .header(reqwest::header::ACCEPT_ENCODING, "identity")
+                .header(
+                    reqwest::header::USER_AGENT,
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36",
+                )
+                .send()
                 .await
-                .map_err(|e| format!("Falha ao gravar dados no disco: {e}"))?;
+                .map_err(|e| format!("Falha ao conectar no stream de download: {e}"))?;
 
-            downloaded_bytes += chunk.len() as u64;
+            let status = resp.status();
+            if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+                return Err(format!("Servidor de áudio retornou status {status}"));
+            }
 
-            if total_bytes > 0 {
-                let percent = ((downloaded_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as u8;
-                if percent >= last_emitted_percent + 10 && percent < 100 {
-                    last_emitted_percent = percent;
-                    let _ = app.emit(
-                        "download-progress",
-                        DownloadProgressPayload {
-                            video_id: track.id.clone(),
-                            percent,
-                            downloaded_bytes,
-                            total_bytes,
-                            status: "downloading".to_string(),
-                        },
-                    );
+            if let Some(cr_total) = parse_content_range_total(resp.headers().get(reqwest::header::CONTENT_RANGE)) {
+                total_bytes = cr_total;
+            } else if total_bytes == 0 {
+                if let Some(cl) = resp.content_length() {
+                    total_bytes = downloaded_bytes.saturating_add(cl);
                 }
             }
+
+            let mut received_this_req: u64 = 0;
+            while let Some(chunk) = resp
+                .chunk()
+                .await
+                .map_err(|e| format!("Falha ao receber pedaço do áudio: {e}"))?
+            {
+                if chunk.is_empty() {
+                    continue;
+                }
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| format!("Falha ao gravar dados no disco: {e}"))?;
+
+                let chunk_len = chunk.len() as u64;
+                downloaded_bytes = downloaded_bytes.saturating_add(chunk_len);
+                received_this_req = received_this_req.saturating_add(chunk_len);
+
+                if total_bytes > 0 {
+                    let percent = ((downloaded_bytes as f64 / total_bytes as f64) * 100.0).clamp(0.0, 100.0) as u8;
+                    if percent >= last_emitted_percent.saturating_add(10) && percent < 100 {
+                        last_emitted_percent = percent;
+                        let _ = app.emit(
+                            "download-progress",
+                            DownloadProgressPayload {
+                                video_id: video_id.clone(),
+                                percent,
+                                downloaded_bytes,
+                                total_bytes,
+                                status: "downloading".to_string(),
+                            },
+                        );
+                    }
+                }
+            }
+
+            // Se o servidor retornou 206 Partial Content com total conhecido ainda não atingido, busca o próximo range
+            if status == reqwest::StatusCode::PARTIAL_CONTENT
+                && total_bytes > 0
+                && downloaded_bytes < total_bytes
+                && received_this_req > 0
+            {
+                continue;
+            }
+            break;
         }
 
         if downloaded_bytes == 0 {
@@ -590,7 +746,7 @@ async fn download_track(
         let _ = app.emit(
             "download-progress",
             DownloadProgressPayload {
-                video_id: track.id,
+                video_id: video_id.clone(),
                 percent: 0,
                 downloaded_bytes,
                 total_bytes,
@@ -600,17 +756,33 @@ async fn download_track(
         return Err(err);
     }
 
-    tokio::fs::rename(&temp_path, &dest_path)
-        .await
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&temp_path);
-            format!("Falha ao finalizar arquivo offline no disco: {e}")
-        })?;
+    if let Err(e) = tokio::fs::rename(&temp_path, &dest_path).await {
+        let _ = tokio::fs::remove_file(&temp_path).await;
+        let _ = app.emit(
+            "download-progress",
+            DownloadProgressPayload {
+                video_id: video_id.clone(),
+                percent: 0,
+                downloaded_bytes,
+                total_bytes,
+                status: "error".to_string(),
+            },
+        );
+        return Err(format!("Falha ao finalizar arquivo offline no disco: {e}"));
+    }
+
+    // Remove extensões antigas conflitantes para evitar sombra em read_offline_track
+    for other_ext in ["opus", "m4a", "webm"] {
+        if other_ext != ext {
+            let old_path = music_dir.join(format!("{video_id}.{other_ext}"));
+            let _ = tokio::fs::remove_file(&old_path).await;
+        }
+    }
 
     let file_size_bytes = downloaded_bytes;
 
     let record = stats::DownloadedTrack {
-        video_id: track.id.clone(),
+        video_id: video_id.clone(),
         title: track.title,
         artist: track.artist,
         artwork_url: track.artwork_url,
@@ -624,12 +796,31 @@ async fn download_track(
             .as_secs() as i64,
     };
 
-    stats::save_download_record(&record)?;
+    let record_to_save = record.clone();
+    let save_res = tokio::task::spawn_blocking(move || stats::save_download_record(&record_to_save))
+        .await
+        .map_err(|e| format!("Erro interno ao salvar download no banco: {e}"))
+        .and_then(|r| r);
+
+    if let Err(err) = save_res {
+        let _ = tokio::fs::remove_file(&dest_path).await;
+        let _ = app.emit(
+            "download-progress",
+            DownloadProgressPayload {
+                video_id: video_id.clone(),
+                percent: 0,
+                downloaded_bytes,
+                total_bytes,
+                status: "error".to_string(),
+            },
+        );
+        return Err(err);
+    }
 
     let _ = app.emit(
         "download-progress",
         DownloadProgressPayload {
-            video_id: track.id,
+            video_id,
             percent: 100,
             downloaded_bytes: file_size_bytes,
             total_bytes: if total_bytes > 0 { total_bytes } else { file_size_bytes },
@@ -641,98 +832,126 @@ async fn download_track(
 }
 
 #[tauri::command]
-fn read_offline_track(video_id: String) -> Result<tauri::ipc::Response, String> {
-    let storage_dir = stats::get_app_storage_dir();
-    let music_dir = storage_dir.join("music");
+async fn read_offline_track(video_id: String) -> Result<tauri::ipc::Response, String> {
+    let valid_id = validate_video_id(&video_id)?.to_string();
+    tokio::task::spawn_blocking(move || {
+        let storage_dir = stats::get_app_storage_dir();
+        let music_dir = storage_dir.join("music");
 
-    let candidates = [
-        music_dir.join(format!("{video_id}.opus")),
-        music_dir.join(format!("{video_id}.m4a")),
-        music_dir.join(format!("{video_id}.webm")),
-    ];
-
-    for path in &candidates {
-        if path.exists() {
-            let data = std::fs::read(path).map_err(|e| format!("Falha ao ler faixa offline: {e}"))?;
-            return Ok(tauri::ipc::Response::new(data));
+        if let Ok(Some(record)) = stats::get_download_by_id(&valid_id) {
+            let path = std::path::PathBuf::from(&record.file_path);
+            if path.parent() == Some(music_dir.as_path()) && path.exists() {
+                let data = std::fs::read(&path).map_err(|e| format!("Falha ao ler faixa offline: {e}"))?;
+                return Ok(tauri::ipc::Response::new(data));
+            }
         }
-    }
 
-    if let Ok(Some(record)) = stats::get_download_by_id(&video_id) {
-        let path = std::path::PathBuf::from(&record.file_path);
-        if path.exists() {
-            let data = std::fs::read(path).map_err(|e| format!("Falha ao ler faixa offline: {e}"))?;
-            return Ok(tauri::ipc::Response::new(data));
+        let candidates = [
+            music_dir.join(format!("{valid_id}.opus")),
+            music_dir.join(format!("{valid_id}.m4a")),
+            music_dir.join(format!("{valid_id}.webm")),
+        ];
+
+        for path in &candidates {
+            if path.parent() == Some(music_dir.as_path()) && path.exists() {
+                let data = std::fs::read(path).map_err(|e| format!("Falha ao ler faixa offline: {e}"))?;
+                return Ok(tauri::ipc::Response::new(data));
+            }
         }
-    }
 
-    Err(format!("Arquivo offline para a faixa '{video_id}' não encontrado em disco."))
+        Err(format!("Arquivo offline para a faixa '{valid_id}' não encontrado em disco."))
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao ler faixa offline: {e}"))?
 }
 
 #[tauri::command]
-fn is_track_downloaded(video_id: String) -> Result<bool, String> {
-    if let Ok(Some(record)) = stats::get_download_by_id(&video_id) {
-        let p = std::path::Path::new(&record.file_path);
-        if p.exists() {
+async fn is_track_downloaded(video_id: String) -> Result<bool, String> {
+    let valid_id = validate_video_id(&video_id)?.to_string();
+    tokio::task::spawn_blocking(move || {
+        let storage_dir = stats::get_app_storage_dir();
+        let music_dir = storage_dir.join("music");
+
+        if let Ok(Some(record)) = stats::get_download_by_id(&valid_id) {
+            let p = std::path::Path::new(&record.file_path);
+            if p.parent() == Some(music_dir.as_path()) && p.exists() {
+                return Ok(true);
+            }
+        }
+
+        if music_dir.join(format!("{valid_id}.opus")).exists()
+            || music_dir.join(format!("{valid_id}.m4a")).exists()
+            || music_dir.join(format!("{valid_id}.webm")).exists()
+        {
             return Ok(true);
         }
-    }
-    let storage_dir = stats::get_app_storage_dir();
-    let music_dir = storage_dir.join("music");
-    if music_dir.join(format!("{video_id}.opus")).exists()
-        || music_dir.join(format!("{video_id}.m4a")).exists()
-        || music_dir.join(format!("{video_id}.webm")).exists()
-    {
-        return Ok(true);
-    }
-    Ok(false)
+        Ok(false)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao verificar download: {e}"))?
 }
 
 #[tauri::command]
-fn get_downloaded_tracks() -> Result<Vec<stats::DownloadedTrack>, String> {
-    let records = stats::get_all_downloads()?;
-    let storage_dir = stats::get_app_storage_dir();
-    let music_dir = storage_dir.join("music");
+async fn get_downloaded_tracks() -> Result<Vec<stats::DownloadedTrack>, String> {
+    tokio::task::spawn_blocking(|| {
+        let records = stats::get_all_downloads()?;
+        let storage_dir = stats::get_app_storage_dir();
+        let music_dir = storage_dir.join("music");
 
-    let mut valid = Vec::with_capacity(records.len());
-    for rec in records {
-        let recorded_exists = std::path::Path::new(&rec.file_path).exists();
-        let fallback_exists = music_dir.join(format!("{}.opus", rec.video_id)).exists()
-            || music_dir.join(format!("{}.m4a", rec.video_id)).exists()
-            || music_dir.join(format!("{}.webm", rec.video_id)).exists();
+        let mut valid = Vec::with_capacity(records.len());
+        for rec in records {
+            if validate_video_id(&rec.video_id).is_err() {
+                continue;
+            }
+            let rec_path = std::path::Path::new(&rec.file_path);
+            let recorded_exists = rec_path.parent() == Some(music_dir.as_path()) && rec_path.exists();
+            let fallback_exists = music_dir.join(format!("{}.opus", rec.video_id)).exists()
+                || music_dir.join(format!("{}.m4a", rec.video_id)).exists()
+                || music_dir.join(format!("{}.webm", rec.video_id)).exists();
 
-        if recorded_exists || fallback_exists {
-            valid.push(rec);
-        } else {
-            let _ = stats::delete_download_record(&rec.video_id);
+            if recorded_exists || fallback_exists {
+                valid.push(rec);
+            } else {
+                let _ = stats::delete_download_record(&rec.video_id);
+            }
         }
-    }
-    Ok(valid)
+        Ok(valid)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao listar faixas baixadas: {e}"))?
 }
 
 #[tauri::command]
-fn delete_downloaded_track(video_id: String) -> Result<bool, String> {
-    if let Ok(Some(record)) = stats::get_download_by_id(&video_id) {
-        let p = std::path::Path::new(&record.file_path);
-        if p.exists() {
-            let _ = std::fs::remove_file(p);
-        }
-    }
-    let storage_dir = stats::get_app_storage_dir();
-    let music_dir = storage_dir.join("music");
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.opus")));
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.m4a")));
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.webm")));
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.opus.part")));
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.m4a.part")));
-    let _ = std::fs::remove_file(music_dir.join(format!("{video_id}.webm.part")));
+async fn delete_downloaded_track(video_id: String) -> Result<bool, String> {
+    let valid_id = validate_video_id(&video_id)?.to_string();
+    tokio::task::spawn_blocking(move || {
+        let storage_dir = stats::get_app_storage_dir();
+        let music_dir = storage_dir.join("music");
 
-    stats::delete_download_record(&video_id)
+        if let Ok(Some(record)) = stats::get_download_by_id(&valid_id) {
+            let p = std::path::Path::new(&record.file_path);
+            if p.parent() == Some(music_dir.as_path()) && p.exists() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.opus")));
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.m4a")));
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.webm")));
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.opus.part")));
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.m4a.part")));
+        let _ = std::fs::remove_file(music_dir.join(format!("{valid_id}.webm.part")));
+
+        stats::delete_download_record(&valid_id)
+    })
+    .await
+    .map_err(|e| format!("Erro interno ao remover faixa offline: {e}"))?
 }
 
 // Window commands
 #[tauri::command]
 fn show_main_window(window: tauri::Window) {
+    MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
     let _ = window.show();
     let _ = window.set_focus();
 }
@@ -744,6 +963,11 @@ fn minimize_window(window: tauri::Window) {
 
 #[tauri::command]
 fn hide_to_tray(window: tauri::Window) {
+    MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+    cancel_peek_cursor_watcher();
+    cancel_docked_cursor_watcher();
+    cancel_drag_and_snap();
+    let _ = window.set_ignore_cursor_events(false);
     let _ = window.hide();
 }
 
@@ -764,6 +988,11 @@ fn toggle_maximize_window(window: tauri::Window) -> bool {
 
 #[tauri::command]
 fn close_window(window: tauri::Window) {
+    MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+    cancel_peek_cursor_watcher();
+    cancel_docked_cursor_watcher();
+    cancel_drag_and_snap();
+    let _ = window.set_ignore_cursor_events(false);
     let _ = window.close();
 }
 
@@ -776,8 +1005,8 @@ fn is_window_maximized(window: tauri::Window) -> bool {
 fn start_drag_window(window: tauri::Window) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
         use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
         if window.is_maximized().unwrap_or(false) {
             let mut pt = POINT { x: 0, y: 0 };
@@ -788,12 +1017,25 @@ fn start_drag_window(window: tauri::Window) -> Result<(), String> {
             let _ = window.unmaximize();
 
             if let Ok(size) = window.outer_size() {
-                let win_w = size.width as f64 / scale_factor;
-                let target_x = (pt.x as f64 / scale_factor) - (win_w / 2.0);
-                let target_y = (pt.y as f64 / scale_factor) - 15.0;
-                let _ = window.set_position(tauri::Position::Logical(tauri::LogicalPosition {
-                    x: target_x.max(0.0),
-                    y: target_y.max(0.0),
+                let win_w = size.width as i32;
+                let offset_y = (15.0 * scale_factor).round() as i32;
+                let mut target_x = pt.x - (win_w / 2);
+                let mut target_y = pt.y - offset_y;
+
+                if let Some(mon) = monitor.as_ref() {
+                    let mon_pos = mon.position();
+                    let mon_size = mon.size();
+                    let min_x = mon_pos.x;
+                    let max_x = (mon_pos.x + mon_size.width as i32 - win_w).max(min_x);
+                    let min_y = mon_pos.y;
+                    let max_y = (mon_pos.y + mon_size.height as i32 - size.height as i32).max(min_y);
+                    target_x = target_x.clamp(min_x, max_x);
+                    target_y = target_y.clamp(min_y, max_y);
+                }
+
+                let _ = window.set_position(tauri::Position::Physical(tauri::PhysicalPosition {
+                    x: target_x,
+                    y: target_y,
                 }));
             }
         }
@@ -939,22 +1181,35 @@ fn atomic_set_window_rect(
     }));
 }
 
-static PEEK_WATCHER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static DOCKED_WATCHER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static PEEK_WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
+static DOCKED_WATCHER_GEN: AtomicU64 = AtomicU64::new(0);
+static DRAG_SNAP_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn cancel_peek_cursor_watcher() {
-    PEEK_WATCHER_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    PEEK_WATCHER_GEN.fetch_add(1, Ordering::SeqCst);
 }
 
 fn cancel_docked_cursor_watcher() {
-    DOCKED_WATCHER_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    DOCKED_WATCHER_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+fn cancel_drag_and_snap() {
+    DRAG_SNAP_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
+#[cfg(target_os = "windows")]
+fn is_primary_mouse_button_down() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    unsafe {
+        let vk = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { 0x02 } else { 0x01 };
+        (GetAsyncKeyState(vk) as u16 & 0x8000) != 0
+    }
 }
 
 #[cfg(target_os = "windows")]
 fn spawn_docked_cursor_watcher(window: tauri::Window, side: String, scale_factor: f64) {
-    use std::sync::atomic::Ordering;
     use windows_sys::Win32::Foundation::{POINT, RECT};
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
     let my_gen = DOCKED_WATCHER_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -968,12 +1223,22 @@ fn spawn_docked_cursor_watcher(window: tauri::Window, side: String, scale_factor
         let mut was_in_tab = false;
         let mut dragging_tab = false;
         let mut first_tick = true;
+        let mut last_pt: Option<(i32, i32)> = None;
+        let mut idle_ticks: u32 = 0;
 
         while DOCKED_WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
             if first_tick {
                 first_tick = false;
             } else {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+                // Backoff adaptativo quando o cursor está parado fora da alça (reduz acordes de CPU sem atrasar resposta)
+                let sleep_ms = if idle_ticks > 25 {
+                    80
+                } else if idle_ticks > 10 {
+                    40
+                } else {
+                    20
+                };
+                std::thread::sleep(std::time::Duration::from_millis(sleep_ms));
                 if DOCKED_WATCHER_GEN.load(Ordering::SeqCst) != my_gen {
                     break;
                 }
@@ -989,29 +1254,43 @@ fn spawn_docked_cursor_watcher(window: tauri::Window, side: String, scale_factor
                 bottom: 0,
             };
 
-            let (in_tab, lbutton_down) = unsafe {
-                let got_cursor = GetCursorPos(&mut pt) != 0 && GetWindowRect(hwnd_raw, &mut rect) != 0;
-                let lb = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
-                if !got_cursor {
-                    (false, lb)
+            let (win_valid, in_tab, lbutton_down) = unsafe {
+                if GetWindowRect(hwnd_raw, &mut rect) == 0 {
+                    (false, false, false)
                 } else {
-                    // Mesmo que o Windows 11 imponha largura mínima (SM_CXMINTRACK ~36px) na borda
-                    // esquerda ou direita, restringimos a zona interativa estritamente aos 10x64px da alça visual.
-                    let tab_left = if side == "left" {
-                        rect.left
+                    let got_cursor = GetCursorPos(&mut pt) != 0;
+                    let lb = is_primary_mouse_button_down();
+                    if !got_cursor {
+                        (true, false, lb)
                     } else {
-                        rect.right - tab_w_phys
-                    };
-                    let tab_right = tab_left + tab_w_phys;
-                    let tab_top = rect.top + ((rect.bottom - rect.top) - tab_h_phys) / 2;
-                    let tab_bottom = tab_top + tab_h_phys;
-                    let inside = pt.x >= tab_left
-                        && pt.x <= tab_right
-                        && pt.y >= tab_top
-                        && pt.y <= tab_bottom;
-                    (inside, lb)
+                        let tab_left = if side == "left" {
+                            rect.left
+                        } else {
+                            rect.right - tab_w_phys
+                        };
+                        let tab_right = tab_left + tab_w_phys;
+                        let tab_top = rect.top + ((rect.bottom - rect.top) - tab_h_phys) / 2;
+                        let tab_bottom = tab_top + tab_h_phys;
+                        let inside = pt.x >= tab_left
+                            && pt.x <= tab_right
+                            && pt.y >= tab_top
+                            && pt.y <= tab_bottom;
+                        (true, inside, lb)
+                    }
                 }
             };
+
+            if !win_valid {
+                break;
+            }
+
+            let cur_pos = (pt.x, pt.y);
+            if in_tab || dragging_tab || last_pt != Some(cur_pos) {
+                idle_ticks = 0;
+                last_pt = Some(cur_pos);
+            } else {
+                idle_ticks = idle_ticks.saturating_add(1);
+            }
 
             if !was_ignoring && in_tab && is_showing && lbutton_down {
                 dragging_tab = true;
@@ -1019,8 +1298,6 @@ fn spawn_docked_cursor_watcher(window: tauri::Window, side: String, scale_factor
                 dragging_tab = false;
             }
 
-            // Ativa click-through (WS_EX_TRANSPARENT) se o cursor estiver oculto por jogo
-            // OU se o ponteiro estiver fora dos 10x64px da alça (ex: na sobra transparente de SM_CXMINTRACK).
             let should_ignore = !is_showing || (!in_tab && !dragging_tab);
             if should_ignore && !was_ignoring {
                 let _ = window.set_ignore_cursor_events(true);
@@ -1039,7 +1316,8 @@ fn spawn_docked_cursor_watcher(window: tauri::Window, side: String, scale_factor
             was_in_tab = can_hover_now;
         }
 
-        if was_ignoring {
+        // Apenas restaura click-through se nenhuma nova geração de watcher docado assumiu a janela
+        if was_ignoring && DOCKED_WATCHER_GEN.load(Ordering::SeqCst) == my_gen {
             let _ = window.set_ignore_cursor_events(false);
         }
     });
@@ -1050,7 +1328,6 @@ fn spawn_docked_cursor_watcher(_window: tauri::Window, _side: String, _scale_fac
 
 #[cfg(target_os = "windows")]
 fn spawn_peek_cursor_watcher(window: tauri::Window) {
-    use std::sync::atomic::Ordering;
     use windows_sys::Win32::Foundation::{POINT, RECT};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
@@ -1086,20 +1363,28 @@ fn spawn_peek_cursor_watcher(window: tauri::Window) {
                 bottom: 0,
             };
 
-            let (inside, any_button_down, lbutton_down) = unsafe {
-                if GetCursorPos(&mut pt) == 0 || GetWindowRect(hwnd_raw, &mut rect) == 0 {
-                    continue;
+            let (win_valid, inside, any_button_down, lbutton_down) = unsafe {
+                if GetWindowRect(hwnd_raw, &mut rect) == 0 {
+                    (false, false, false, false)
+                } else if GetCursorPos(&mut pt) == 0 {
+                    (true, true, false, false)
+                } else {
+                    let margin = 2;
+                    let is_in = pt.x >= rect.left - margin
+                        && pt.x <= rect.right + margin
+                        && pt.y >= rect.top - margin
+                        && pt.y <= rect.bottom + margin;
+                    let primary = is_primary_mouse_button_down();
+                    let lb = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
+                    let rb = (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0;
+                    let mb = (GetAsyncKeyState(0x04) as u16 & 0x8000) != 0;
+                    (true, is_in, lb || rb || mb, primary)
                 }
-                let margin = 2;
-                let is_in = pt.x >= rect.left - margin
-                    && pt.x <= rect.right + margin
-                    && pt.y >= rect.top - margin
-                    && pt.y <= rect.bottom + margin;
-                let lb = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
-                let rb = (GetAsyncKeyState(0x02) as u16 & 0x8000) != 0;
-                let mb = (GetAsyncKeyState(0x04) as u16 & 0x8000) != 0;
-                (is_in, lb || rb || mb, lb)
             };
+
+            if !win_valid {
+                break;
+            }
 
             if inside && lbutton_down {
                 dragging_from_inside = true;
@@ -1134,6 +1419,7 @@ fn spawn_peek_cursor_watcher(_window: tauri::Window) {}
 fn set_mini_player_mode(window: tauri::Window, enabled: bool) -> Result<(), String> {
     cancel_peek_cursor_watcher();
     cancel_docked_cursor_watcher();
+    cancel_drag_and_snap();
     let _ = window.set_ignore_cursor_events(false);
     if enabled {
         let _ = window.unmaximize();
@@ -1188,6 +1474,7 @@ fn set_mini_player_mode(window: tauri::Window, enabled: bool) -> Result<(), Stri
 fn dock_mini_player(window: tauri::Window, side: String) -> Result<String, String> {
     cancel_peek_cursor_watcher();
     cancel_docked_cursor_watcher();
+    cancel_drag_and_snap();
     let _ = window.set_ignore_cursor_events(false);
     let _ = window.unmaximize();
     let _ = window.set_resizable(false);
@@ -1318,6 +1605,7 @@ fn peek_docked_mini_player(window: tauri::Window, side: String) -> Result<bool, 
 fn undock_mini_player(window: tauri::Window, side: Option<String>) -> Result<(), String> {
     cancel_peek_cursor_watcher();
     cancel_docked_cursor_watcher();
+    cancel_drag_and_snap();
     let _ = window.set_ignore_cursor_events(false);
     let _ = window.unmaximize();
     let _ = window.set_resizable(false);
@@ -1431,20 +1719,37 @@ fn check_and_snap_mini_player(window: tauri::Window) -> Result<Option<String>, S
 #[tauri::command]
 async fn start_drag_and_snap(window: tauri::Window) -> Result<Option<String>, String> {
     cancel_peek_cursor_watcher();
+    let my_drag_gen = DRAG_SNAP_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = window.start_dragging();
 
-    // Aguarda o usuário soltar o botão esquerdo do mouse (LBUTTON) para avaliar o snap
-    tokio::task::spawn_blocking(move || {
-        while unsafe { (windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x01) as u16 & 0x8000) != 0 } {
-            std::thread::sleep(std::time::Duration::from_millis(15));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(30));
+    #[cfg(target_os = "windows")]
+    {
+        // Aguarda o usuário soltar o botão primário do mouse (respeitando SM_SWAPBUTTON) para avaliar o snap
+        tokio::task::spawn_blocking(move || {
+            while is_primary_mouse_button_down() {
+                if DRAG_SNAP_GEN.load(Ordering::SeqCst) != my_drag_gen {
+                    return Ok(None);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
 
-        let _ = window.unmaximize();
+            if DRAG_SNAP_GEN.load(Ordering::SeqCst) != my_drag_gen {
+                return Ok(None);
+            }
+
+            let _ = window.unmaximize();
+            check_and_snap_mini_player(window)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = my_drag_gen;
         check_and_snap_mini_player(window)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
 }
 
 #[tauri::command]
@@ -1506,7 +1811,9 @@ pub fn run() {
         .with_handler(|app, shortcut, event| {
             if event.state() == tauri_plugin_global_shortcut::ShortcutState::Pressed {
                 let s = shortcut.to_string();
-                if s.contains("MediaPlayPause") || s.contains("MediaStop") || s.contains("Space") {
+                if s.contains("MediaStop") {
+                    let _ = app.emit("tray-action", "pause");
+                } else if s.contains("MediaPlayPause") || s.contains("Space") {
                     let _ = app.emit("tray-action", "toggle-play");
                 } else if s.contains("MediaTrackNext") || s.contains("ArrowRight") {
                     let _ = app.emit("tray-action", "next-track");
@@ -1533,11 +1840,10 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(shortcut_plugin)
         .manage(AppState {
-            session: Mutex::new(initial_session),
+            session: RwLock::new(Arc::new(initial_session)),
+            active_downloads: Arc::new(Mutex::new(HashSet::new())),
         })
         .setup(|app| {
-            // Inicializar banco de estatísticas SQLite
-            let _ = stats::init_db();
 
             // Registrar atalhos globais de mídia no sistema operacional
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
@@ -1603,8 +1909,14 @@ pub fn run() {
                             if let Some(window) = app.get_webview_window("main") {
                                 if let Ok(is_visible) = window.is_visible() {
                                     if is_visible {
+                                        MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+                                        cancel_peek_cursor_watcher();
+                                        cancel_docked_cursor_watcher();
+                                        cancel_drag_and_snap();
+                                        let _ = window.set_ignore_cursor_events(false);
                                         let _ = window.hide();
                                     } else {
+                                        MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
                                         let _ = window.show();
                                         let _ = window.unminimize();
                                         let _ = window.set_focus();
@@ -1637,7 +1949,9 @@ pub fn run() {
                 let win_clone = main_win.clone();
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_millis(1500));
-                    let _ = win_clone.show();
+                    if !MAIN_WINDOW_SHOWN.swap(true, Ordering::SeqCst) {
+                        let _ = win_clone.show();
+                    }
                 });
             }
 
@@ -1699,4 +2013,36 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_video_id_blocks_path_traversal() {
+        assert!(validate_video_id("dQw4w9WgXcQ").is_ok());
+        assert!(validate_video_id("abc-123_XYZ").is_ok());
+        assert!(validate_video_id("").is_err());
+        assert!(validate_video_id("../secret").is_err());
+        assert!(validate_video_id("..\\secret").is_err());
+        assert!(validate_video_id("C:/Windows/System32").is_err());
+        assert!(validate_video_id("abc/def").is_err());
+        assert!(validate_video_id(&"a".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn test_parse_content_range_total() {
+        let val = reqwest::header::HeaderValue::from_static("bytes 0-1048575/25000000");
+        assert_eq!(parse_content_range_total(Some(&val)), Some(25_000_000));
+        let star = reqwest::header::HeaderValue::from_static("bytes 0-100/*");
+        assert_eq!(parse_content_range_total(Some(&star)), None);
+        assert_eq!(parse_content_range_total(None), None);
+    }
+
+    #[test]
+    fn test_protected_cache_key() {
+        assert!(is_protected_cache_key("tetplayer_google_session"));
+        assert!(!is_protected_cache_key("tetplayer_cache_home"));
+    }
 }

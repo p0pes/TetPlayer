@@ -12,20 +12,31 @@ export function useModalAnimation(
   const [shouldRender, setShouldRender] = useState(isOpen);
   const [isClosing, setIsClosing] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isClosingRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (isOpen) {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      isClosingRef.current = false;
       setShouldRender(true);
       setIsClosing(false);
-    } else if (shouldRender && !isClosing) {
+    } else if (shouldRender && !isClosingRef.current) {
+      isClosingRef.current = true;
       setIsClosing(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        isClosingRef.current = false;
         setShouldRender(false);
         setIsClosing(false);
       }, durationMs);
     }
-  }, [isOpen, shouldRender, isClosing, durationMs]);
+  }, [isOpen, shouldRender, durationMs]);
 
   useEffect(() => {
     return () => {
@@ -34,14 +45,18 @@ export function useModalAnimation(
   }, []);
 
   const requestClose = useCallback(() => {
-    if (isClosing) return;
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
     setIsClosing(true);
-    onClose();
+    if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      isClosingRef.current = false;
       setShouldRender(false);
       setIsClosing(false);
+      onCloseRef.current();
     }, durationMs);
-  }, [isClosing, onClose, durationMs]);
+  }, [durationMs]);
 
   return {
     shouldRender,

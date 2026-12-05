@@ -36,11 +36,16 @@ export class AudioEngine {
   private userVolume = 0.8;
   private isMuted = false;
   private isNormalizeEnabled = false;
-  private isSuppressingPauseEvent = false;
+  private suppressPauseUntil = 0;
+  private crossfadeTimerId: ReturnType<typeof setInterval> | null = null;
+  private crossfadeGen = 0;
 
   private audioContext: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private connectedMediaStreamSource: MediaStreamAudioSourceNode | null = null;
+  private connectedMediaStream: MediaStream | null = null;
+  private spectrumBuffer: Uint8Array<ArrayBuffer> | null = null;
+  private spectrumResult: number[] = [];
 
   public onTimeUpdate: ((currentTime: number, duration: number) => void) | null = null;
   public onEnded: (() => void) | null = null;
@@ -89,7 +94,7 @@ export class AudioEngine {
     });
 
     audio.addEventListener("pause", () => {
-      if (this.isSuppressingPauseEvent) return;
+      if (this.suppressPauseUntil > performance.now()) return;
       if (this.getActiveDeck().audio === audio) {
         if (this.onPause) {
           this.onPause();
@@ -99,12 +104,11 @@ export class AudioEngine {
 
     audio.addEventListener("error", (e) => {
       if (this.getActiveDeck().audio === audio) {
-        this.isSuppressingPauseEvent = true;
+        this.suppressPauseUntil = performance.now() + 80;
         console.warn("[AudioEngine] Erro no elemento de áudio nativo:", e);
         if (this.onError) {
           this.onError(audio.error || e);
         }
-        this.isSuppressingPauseEvent = false;
       }
     });
 
@@ -144,11 +148,41 @@ export class AudioEngine {
     this.applyEffectiveVolume(this.secondaryDeck);
   }
 
+  private cancelCrossfade() {
+    this.crossfadeGen += 1;
+    if (this.crossfadeTimerId !== null) {
+      clearInterval(this.crossfadeTimerId);
+      this.crossfadeTimerId = null;
+    }
+  }
+
+  private disconnectAnalyserStream() {
+    if (this.connectedMediaStreamSource) {
+      try {
+        this.connectedMediaStreamSource.disconnect();
+      } catch {
+        // ignore
+      }
+      this.connectedMediaStreamSource = null;
+    }
+    if (this.connectedMediaStream) {
+      try {
+        for (const track of this.connectedMediaStream.getTracks()) {
+          track.stop();
+        }
+      } catch {
+        // ignore
+      }
+      this.connectedMediaStream = null;
+    }
+  }
+
   /**
    * Carrega uma URL direta no deck ativo e calcula o ganho de normalização
    */
   public load(url: string, videoId?: string, loudnessDb?: number | null) {
-    this.isSuppressingPauseEvent = true;
+    this.cancelCrossfade();
+    this.suppressPauseUntil = performance.now() + 80;
     const active = this.getActiveDeck();
     active.audio.pause();
     active.audio.src = url;
@@ -156,41 +190,38 @@ export class AudioEngine {
     active.loudnessGain = this.calculateLoudnessGain(loudnessDb);
     active.audio.load();
     this.applyEffectiveVolume(active);
-    this.isSuppressingPauseEvent = false;
   }
 
   /**
    * Inicia a reprodução no deck ativo
    */
   public async play(): Promise<void> {
-    this.isSuppressingPauseEvent = false;
+    this.suppressPauseUntil = 0;
     this.ensureAudioContext();
     const active = this.getActiveDeck();
     try {
       await active.audio.play();
       this.connectDeckToAnalyserIfLocal(active.audio);
     } catch (err: unknown) {
-      this.isSuppressingPauseEvent = true;
       const errName = (err as Error)?.name;
       if (errName !== "AbortError") {
         console.warn("[AudioEngine] Erro ao reproduzir áudio:", err);
-        if (this.onError) {
-          this.onError(err);
-        }
       }
-      this.isSuppressingPauseEvent = false;
       throw err;
     }
   }
 
   public pause() {
-    this.isSuppressingPauseEvent = false;
+    this.cancelCrossfade();
+    this.suppressPauseUntil = 0;
     this.getActiveDeck().audio.pause();
     this.getInactiveDeck().audio.pause();
   }
 
   public stop() {
-    this.isSuppressingPauseEvent = true;
+    this.cancelCrossfade();
+    this.disconnectAnalyserStream();
+    this.suppressPauseUntil = performance.now() + 80;
     this.primaryDeck.audio.pause();
     this.primaryDeck.audio.removeAttribute("src");
     this.primaryDeck.audio.load();
@@ -200,7 +231,6 @@ export class AudioEngine {
     this.secondaryDeck.audio.removeAttribute("src");
     this.secondaryDeck.audio.load();
     this.secondaryDeck.videoId = null;
-    this.isSuppressingPauseEvent = false;
   }
 
   public seek(seconds: number) {
@@ -258,6 +288,10 @@ export class AudioEngine {
     nextLoudnessDb?: number | null,
     crossfadeSeconds = 3
   ): Promise<void> {
+    this.cancelCrossfade();
+    const myGen = this.crossfadeGen;
+    this.ensureAudioContext();
+
     const outgoing = this.getActiveDeck();
     const incoming = this.getInactiveDeck();
 
@@ -277,14 +311,33 @@ export class AudioEngine {
       return;
     }
 
+    if (myGen !== this.crossfadeGen) {
+      incoming.audio.pause();
+      incoming.audio.removeAttribute("src");
+      incoming.audio.load();
+      incoming.videoId = null;
+      return;
+    }
+
+    this.connectDeckToAnalyserIfLocal(incoming.audio);
+
     // Alterna o deck ativo no estado interno para os eventos responderem ao incoming
     this.activeDeckIndex = this.activeDeckIndex === 0 ? 1 : 0;
 
     const durationMs = Math.max(500, crossfadeSeconds * 1000);
     const startTime = performance.now();
 
-    const step = (now: number) => {
-      const elapsed = now - startTime;
+    // Usa setInterval em vez de rAF para continuar operando mesmo com a janela minimizada na bandeja
+    this.crossfadeTimerId = setInterval(() => {
+      if (myGen !== this.crossfadeGen) {
+        if (this.crossfadeTimerId !== null) {
+          clearInterval(this.crossfadeTimerId);
+          this.crossfadeTimerId = null;
+        }
+        return;
+      }
+
+      const elapsed = performance.now() - startTime;
       const progress = Math.min(1, elapsed / durationMs);
 
       // Curva Equal-Power (sin / cos) para volume acústico constante durante a transição
@@ -294,18 +347,18 @@ export class AudioEngine {
       this.applyEffectiveVolume(incoming, inFactor);
       this.applyEffectiveVolume(outgoing, outFactor);
 
-      if (progress < 1) {
-        requestAnimationFrame(step);
-      } else {
+      if (progress >= 1) {
+        if (this.crossfadeTimerId !== null) {
+          clearInterval(this.crossfadeTimerId);
+          this.crossfadeTimerId = null;
+        }
         outgoing.audio.pause();
         outgoing.audio.removeAttribute("src");
         outgoing.audio.load();
         outgoing.videoId = null;
         this.applyEffectiveVolume(incoming, 1.0);
       }
-    };
-
-    requestAnimationFrame(step);
+    }, 25);
   }
 
   public getCurrentTime(): number {
@@ -360,10 +413,7 @@ export class AudioEngine {
   private connectDeckToAnalyserIfLocal(audio: HTMLAudioElement): void {
     if (!this.audioContext || !this.analyser) return;
     try {
-      if (this.connectedMediaStreamSource) {
-        this.connectedMediaStreamSource.disconnect();
-        this.connectedMediaStreamSource = null;
-      }
+      this.disconnectAnalyserStream();
       const src = audio.src || "";
       if (!src.startsWith("blob:") && !src.startsWith("data:") && !src.startsWith("asset:")) {
         return;
@@ -376,6 +426,7 @@ export class AudioEngine {
       if (typeof captureFn === "function" && typeof this.audioContext.createMediaStreamSource === "function") {
         const stream = captureFn.call(audio);
         if (stream && stream.getAudioTracks().length > 0) {
+          this.connectedMediaStream = stream;
           this.connectedMediaStreamSource = this.audioContext.createMediaStreamSource(stream);
           this.connectedMediaStreamSource.connect(this.analyser);
         }
@@ -393,7 +444,10 @@ export class AudioEngine {
     if (!this.analyser) return null;
     try {
       const bufferLength = this.analyser.frequencyBinCount;
-      const dataArray = new Uint8Array(bufferLength);
+      if (!this.spectrumBuffer || this.spectrumBuffer.length !== bufferLength) {
+        this.spectrumBuffer = new Uint8Array(bufferLength);
+      }
+      const dataArray = this.spectrumBuffer;
       this.analyser.getByteFrequencyData(dataArray);
 
       let sum = 0;
@@ -402,7 +456,9 @@ export class AudioEngine {
       }
       if (sum === 0) return null;
 
-      const result: number[] = [];
+      if (this.spectrumResult.length !== barCount) {
+        this.spectrumResult = new Array<number>(barCount);
+      }
       const step = bufferLength / barCount;
       for (let i = 0; i < barCount; i++) {
         const start = Math.floor(i * step);
@@ -414,9 +470,9 @@ export class AudioEngine {
           count++;
         }
         const avg = count > 0 ? binSum / count : 0;
-        result.push(Math.max(10, Math.min(100, Math.round((avg / 255) * 100))));
+        this.spectrumResult[i] = Math.max(10, Math.min(100, Math.round((avg / 255) * 100)));
       }
-      return result;
+      return this.spectrumResult;
     } catch {
       return null;
     }

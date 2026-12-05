@@ -77,8 +77,12 @@ type CommandEntry =
       action: () => void;
     };
 
-export const CommandPalette = React.memo(function CommandPalette({
-  isOpen,
+export const CommandPalette = React.memo(function CommandPalette(props: CommandPaletteProps) {
+  if (!props.isOpen) return null;
+  return <CommandPaletteContent {...props} />;
+});
+
+function CommandPaletteContent({
   onClose,
   playlists,
   albums,
@@ -106,15 +110,11 @@ export const CommandPalette = React.memo(function CommandPalette({
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setSelectedIndex(0);
-      setFailedArtworkIds({});
-      requestAnimationFrame(() => {
-        inputRef.current?.focus();
-      });
-    }
-  }, [isOpen]);
+    const rafId = requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   const entries = useMemo<CommandEntry[]>(() => {
     const q = query.trim().toLowerCase();
@@ -347,8 +347,6 @@ export const CommandPalette = React.memo(function CommandPalette({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
     <div
       role="dialog"
@@ -507,5 +505,5 @@ export const CommandPalette = React.memo(function CommandPalette({
       </div>
     </div>
   );
-});
+}
 

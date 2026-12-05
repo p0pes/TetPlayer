@@ -5,6 +5,7 @@ export interface RetryOptions {
   initialDelayMs?: number;
   backoffMultiplier?: number;
   maxDelayMs?: number;
+  signal?: AbortSignal;
 }
 
 const DEV_SIMULATED_OFFLINE_KEY = "tetplayer_dev_offline_sim";
@@ -54,10 +55,12 @@ export const NetworkService = {
     }
 
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new Event(offline ? "offline" : "online"));
+      const realOnline = typeof navigator !== "undefined" ? navigator.onLine : true;
+      const effectiveOnline = !offline && realOnline;
+      window.dispatchEvent(new Event(effectiveOnline ? "online" : "offline"));
       window.dispatchEvent(
         new CustomEvent("tetplayer:dev-network-change", {
-          detail: { isOnline: !offline, isSimulated: offline },
+          detail: { isOnline: effectiveOnline, isSimulated: offline },
         })
       );
       window.dispatchEvent(
@@ -65,7 +68,9 @@ export const NetworkService = {
           detail: {
             message: offline
               ? "⚡ Dev: Conexão CORTADA (Modo Offline Simulado Ativo)"
-              : "🌐 Dev: Conexão RESTABELECIDA (Modo Online)",
+              : effectiveOnline
+                ? "🌐 Dev: Conexão RESTABELECIDA (Modo Online)"
+                : "🌐 Dev: Simulação desativada (dispositivo segue sem conexão)",
           },
         })
       );
@@ -95,24 +100,47 @@ export async function retryWithBackoff<T>(
     initialDelayMs = 500,
     backoffMultiplier = 2,
     maxDelayMs = 4000,
+    signal,
   } = options;
 
   let attempt = 0;
   let delay = initialDelayMs;
 
   while (true) {
+    if (signal?.aborted) {
+      throw new DOMException("Operação abortada", "AbortError");
+    }
     try {
       return await fn();
     } catch (error) {
       attempt++;
-      if (attempt > maxRetries || !NetworkService.isOnline()) {
+      if (signal?.aborted || attempt > maxRetries || !NetworkService.isOnline()) {
         throw error;
       }
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener("abort", onAbort);
+          resolve();
+        }, delay);
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new DOMException("Operação abortada", "AbortError"));
+        };
+        if (signal) {
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+        }
+      });
       delay = Math.min(delay * backoffMultiplier, maxDelayMs);
     }
   }
 }
+
+const stableToggleSimulatedOffline = () => NetworkService.toggleSimulatedOffline();
+const stableSetSimulatedOffline = (offline: boolean) => NetworkService.setSimulatedOffline(offline);
 
 /**
  * Hook para monitorar o status de conectividade online/offline da aplicação
@@ -182,7 +210,7 @@ export function useNetworkStatus() {
     isOnline,
     isSimulatedOffline,
     showRestoredNotice,
-    toggleSimulatedOffline: NetworkService.toggleSimulatedOffline.bind(NetworkService),
-    setSimulatedOffline: NetworkService.setSimulatedOffline.bind(NetworkService),
+    toggleSimulatedOffline: stableToggleSimulatedOffline,
+    setSimulatedOffline: stableSetSimulatedOffline,
   };
 }

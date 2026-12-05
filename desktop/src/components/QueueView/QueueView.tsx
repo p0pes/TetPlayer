@@ -1,10 +1,16 @@
 import React, { useState, useRef, useEffect } from "react";
 import { ChevronDown, Play, Pause, Trash2, ListMusic, MoreVertical, GripVertical } from "lucide-react";
 import { usePlayer } from "../../context/PlayerContext";
+import { usePlaybackProgress } from "../../context/PlaybackProgressContext";
 import { formatTime } from "../../hooks/useLyrics";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useNetworkStatus } from "../../services/network";
 import { DownloadsService } from "../../services/downloads";
+
+const LiveDurationText = React.memo(function LiveDurationText() {
+  const { duration } = usePlaybackProgress();
+  return <>{formatTime(duration)}</>;
+});
 
 export function QueueView() {
   const { isOnline } = useNetworkStatus();
@@ -15,7 +21,6 @@ export function QueueView() {
     showPastTracks,
     setShowPastTracks,
     isPlaying,
-    duration,
     togglePlayPause,
     handlePlayFromQueue,
     handleRemoveFromQueue,
@@ -27,7 +32,16 @@ export function QueueView() {
 
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
-  const pointerDragRef = useRef<{ fromIdx: number; overIdx: number | null } | null>(null);
+  const pointerDragRef = useRef<{
+    fromIdx: number;
+    overIdx: number | null;
+    trackId: string;
+    startQueueIndex: number;
+  } | null>(null);
+  const currentQueueIndexRef = useRef(currentQueueIndex);
+  currentQueueIndexRef.current = currentQueueIndex;
+  const upcomingTracksRef = useRef(upcomingTracks);
+  upcomingTracksRef.current = upcomingTracks;
 
   useEffect(() => {
     if (draggedIdx === null) return;
@@ -48,8 +62,26 @@ export function QueueView() {
     const handlePointerUp = () => {
       const state = pointerDragRef.current;
       pointerDragRef.current = null;
-      if (state && state.overIdx !== null && state.fromIdx !== state.overIdx) {
-        handleReorderQueue(state.fromIdx, state.overIdx);
+      if (state && state.overIdx !== null) {
+        let resolvedFromIdx = state.fromIdx;
+        if (currentQueueIndexRef.current !== state.startQueueIndex) {
+          const relIdx = upcomingTracksRef.current.findIndex((t) => t.id === state.trackId);
+          if (relIdx === -1) {
+            setDraggedIdx(null);
+            setDragOverIdx(null);
+            return;
+          }
+          resolvedFromIdx = currentQueueIndexRef.current + 1 + relIdx;
+        }
+        const minUpcomingIdx = currentQueueIndexRef.current + 1;
+        const maxUpcomingIdx = currentQueueIndexRef.current + upcomingTracksRef.current.length;
+        if (
+          state.overIdx >= minUpcomingIdx &&
+          state.overIdx <= maxUpcomingIdx &&
+          resolvedFromIdx !== state.overIdx
+        ) {
+          handleReorderQueue(resolvedFromIdx, state.overIdx);
+        }
       }
       setDraggedIdx(null);
       setDragOverIdx(null);
@@ -65,11 +97,16 @@ export function QueueView() {
     };
   }, [draggedIdx, handleReorderQueue]);
 
-  const handleStartPointerDrag = (actualIdx: number, e: React.PointerEvent) => {
+  const handleStartPointerDrag = (actualIdx: number, trackId: string, e: React.PointerEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    pointerDragRef.current = { fromIdx: actualIdx, overIdx: actualIdx };
+    pointerDragRef.current = {
+      fromIdx: actualIdx,
+      overIdx: actualIdx,
+      trackId,
+      startQueueIndex: currentQueueIndexRef.current,
+    };
     setDraggedIdx(actualIdx);
     setDragOverIdx(actualIdx);
   };
@@ -115,9 +152,10 @@ export function QueueView() {
                     </div>
                     <div className="w-9 h-9 rounded-lg bg-[#1a1d27] overflow-hidden shrink-0">
                       <img
-                        src={upgradeArtworkQuality(track.artwork_url, track.id)}
+                        src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
                         alt={track.title}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={(e) => handleArtworkError(e, track.id)}
                         className="w-full h-full object-cover"
@@ -170,8 +208,9 @@ export function QueueView() {
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-12 h-12 rounded-xl bg-[#171a24] overflow-hidden shrink-0 border border-[var(--accent-border)]">
                 <img
-                  src={upgradeArtworkQuality(currentTrack.artwork_url, currentTrack.id)}
+                  src={upgradeArtworkQuality(currentTrack.artwork_url, currentTrack.id, "thumb")}
                   alt={currentTrack.title}
+                  decoding="async"
                   referrerPolicy="no-referrer"
                   onError={(e) => handleArtworkError(e, currentTrack.id)}
                   className="w-full h-full object-cover"
@@ -189,7 +228,7 @@ export function QueueView() {
 
             <div className="flex items-center gap-3 shrink-0">
               <span className="text-xs font-mono text-[#8c91a4]">
-                {currentTrack.duration || formatTime(duration)}
+                {currentTrack.duration || <LiveDurationText />}
               </span>
               <button
                 onClick={togglePlayPause}
@@ -254,7 +293,7 @@ export function QueueView() {
                   className={`flex items-center justify-between p-2.5 rounded-xl transition-all duration-150 ease-out cursor-pointer group [content-visibility:auto] [contain-intrinsic-size:0_60px] ${
                     isUnavailableOffline ? "opacity-40" : ""
                   } ${isBeingDragged
-                      ? "opacity-35 scale-[0.98] border-dashed border-[var(--accent)] bg-[#1e2334] shadow-inner"
+                      ? "opacity-35 scale-[0.98] border border-dashed border-[var(--accent)] bg-[#1e2334] shadow-inner"
                       : isDragOver
                         ? "border-t-2 border-t-[var(--accent)] bg-[#1c2030] shadow-md shadow-[var(--accent-glow)]/30 -translate-y-0.5"
                         : "bg-[#141722]/70 hover:bg-[#1c2030] border border-[#1f2433] hover:border-[#2d3448]"
@@ -263,7 +302,7 @@ export function QueueView() {
                   <div className="flex items-center gap-2.5 min-w-0">
                     {/* Alça tátil de arrasto via Pointer Events 144 FPS */}
                     <div
-                      onPointerDown={(e) => handleStartPointerDrag(actualIdx, e)}
+                      onPointerDown={(e) => handleStartPointerDrag(actualIdx, track.id, e)}
                       onClick={(e) => e.stopPropagation()}
                       className="p-0.5 text-[#52576b] hover:text-[#c4c8d8] cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity shrink-0 touch-none"
                       title="Segure e arraste para reordenar"
@@ -280,9 +319,10 @@ export function QueueView() {
                     </div>
                     <div className="w-10 h-10 rounded-lg bg-[#1a1d27] overflow-hidden shrink-0 border border-[#232838]">
                       <img
-                        src={upgradeArtworkQuality(track.artwork_url, track.id)}
+                        src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
                         alt={track.title}
                         loading="lazy"
+                        decoding="async"
                         referrerPolicy="no-referrer"
                         onError={(e) => handleArtworkError(e, track.id)}
                         className="w-full h-full object-cover"

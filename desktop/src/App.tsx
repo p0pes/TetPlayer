@@ -160,21 +160,22 @@ function AppContent({
     toggleMiniPlayer,
   } = usePlayer();
 
-  // Histórico de Navegação Voltar / Avançar (Item 4.2)
-  const [historyStack, setHistoryStack] = useState<NavigationHistoryEntry[]>([
-    { tab: "library", playlist: null, album: null, artist: null, searchQuery: "" },
-  ]);
-  const [historyIndex, setHistoryIndex] = useState(0);
+  // Histórico de Navegação Voltar / Avançar (estado unificado 100% puro e compatível com StrictMode)
+  const [historyState, setHistoryState] = useState<{
+    stack: NavigationHistoryEntry[];
+    index: number;
+  }>({
+    stack: [{ tab: "library", playlist: null, album: null, artist: null, searchQuery: "" }],
+    index: 0,
+  });
   const isHistoryNavigatingRef = useRef(false);
-  const historyIndexRef = useRef(0);
-  historyIndexRef.current = historyIndex;
-  const historyStackRef = useRef<NavigationHistoryEntry[]>(historyStack);
-  historyStackRef.current = historyStack;
+  const historyStateRef = useRef(historyState);
+  historyStateRef.current = historyState;
 
   const pushHistoryEntry = useCallback((entry: NavigationHistoryEntry) => {
     if (isHistoryNavigatingRef.current) return;
-    setHistoryStack((prev) => {
-      const current = prev[historyIndexRef.current];
+    setHistoryState((prev) => {
+      const current = prev.stack[prev.index];
       if (
         current &&
         current.tab === entry.tab &&
@@ -185,11 +186,9 @@ function AppContent({
       ) {
         return prev;
       }
-      const nextStack = prev.slice(0, historyIndexRef.current + 1);
+      const nextStack = prev.stack.slice(0, prev.index + 1);
       nextStack.push(entry);
-      historyIndexRef.current = nextStack.length - 1;
-      setHistoryIndex(nextStack.length - 1);
-      return nextStack;
+      return { stack: nextStack, index: nextStack.length - 1 };
     });
   }, []);
 
@@ -333,6 +332,8 @@ function AppContent({
   const activeAlbumRequestIdRef = useRef<string | null>(null);
   const activeArtistRequestIdRef = useRef<string | null>(null);
   const activePlaylistRequestIdRef = useRef<string | null>(null);
+  const searchRequestIdRef = useRef(0);
+  const openAlbumRequestIdRef = useRef(0);
 
   // Busca
   const [searchQuery, setSearchQuery] = useState("");
@@ -392,16 +393,22 @@ function AppContent({
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<string>("app-already-running", (event) => {
       setSingleInstanceNotice(
         event.payload || "O TetPlayer já está em execução! Sua janela ativa foi restaurada."
       );
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -742,6 +749,7 @@ function AppContent({
         }
         try {
           const downloaded = await DownloadsService.getDownloadedTracks();
+          if (activeArtistRequestIdRef.current !== cacheKey) return;
           const artistLower = artist.name.trim().toLowerCase();
           const matchedTracks: Track[] = downloaded
             .filter((d) => d.artist?.toLowerCase().includes(artistLower))
@@ -770,11 +778,14 @@ function AppContent({
             );
           }
         } catch {
+          if (activeArtistRequestIdRef.current !== cacheKey) return;
           setErrorMessage(
             "Artista indisponível offline: nenhuma informação ou música deste artista foi salva no dispositivo."
           );
         } finally {
-          setIsLoadingArtistDetail(false);
+          if (activeArtistRequestIdRef.current === cacheKey) {
+            setIsLoadingArtistDetail(false);
+          }
         }
         return;
       }
@@ -837,6 +848,7 @@ function AppContent({
       const { albumId, albumTitle, artist, artworkUrl } = customEvent.detail || {};
 
       if (albumId) {
+        openAlbumRequestIdRef.current++;
         const existing = albums.find((a) => a.id === albumId);
         const targetAlbum: Album = existing
           ? { ...existing, artwork_url: existing.artwork_url || artworkUrl }
@@ -850,28 +862,37 @@ function AppContent({
           };
         handleSelectAlbum(targetAlbum);
       } else if (albumTitle) {
+        const reqId = ++openAlbumRequestIdRef.current;
+        let searchReqId: number | null = null;
         try {
           const query = [albumTitle, artist].filter(Boolean).join(" ");
           const found = await invoke<Album | null>("search_album_by_name", { query });
+          if (openAlbumRequestIdRef.current !== reqId) return;
           if (found) {
             handleSelectAlbum(found);
           } else {
             closeNowPlaying();
             setSearchQuery(albumTitle);
             setActiveTab("search");
+            searchReqId = ++searchRequestIdRef.current;
             setIsSearching(true);
             setHasSearched(true);
             const [res, albRes] = await Promise.all([
               invoke<Track[]>("search_tracks", { query: albumTitle }),
               invoke<Album[]>("search_albums", { query: albumTitle }).catch(() => [] as Album[]),
             ]);
+            if (searchRequestIdRef.current !== searchReqId) return;
             setSearchResults(res);
             setSearchAlbums(albRes);
           }
         } catch (err) {
-          setErrorMessage(`Álbum não encontrado: ${String(err)}`);
+          if (openAlbumRequestIdRef.current === reqId) {
+            setErrorMessage(`Álbum não encontrado: ${String(err)}`);
+          }
         } finally {
-          setIsSearching(false);
+          if (searchReqId !== null && searchRequestIdRef.current === searchReqId) {
+            setIsSearching(false);
+          }
         }
       }
     }
@@ -882,6 +903,7 @@ function AppContent({
 
   // Escuta evento de mudança na autenticação (quando o login via Webview do Google conclui)
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<AuthSession>("auth-changed", (event) => {
       if (event.payload) {
@@ -896,10 +918,15 @@ function AppContent({
         }
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, [loadPlaylists, loadAlbums, handleSelectPlaylist, handleSelectAlbum]);
@@ -984,15 +1011,20 @@ function AppContent({
 
   const handleRemoveTrackFromPlaylist = useCallback(
     async (track: Track, playlistId: string) => {
-      const previousTracks = [...playlistTracks];
-      // 0ms Optimistic UI removal
-      setPlaylistTracks((prev) =>
-        prev.filter((t) =>
-          t.set_video_id && track.set_video_id
-            ? t.set_video_id !== track.set_video_id
-            : t.id !== track.id
-        )
+      const isCurrentlySelected = selectedPlaylistRef.current?.id === playlistId;
+      const previousTracks = isCurrentlySelected
+        ? [...playlistTracks]
+        : LocalCacheService.getCachedPlaylistTracks(playlistId) || [];
+      const updatedTracks = previousTracks.filter((t) =>
+        t.set_video_id && track.set_video_id
+          ? t.set_video_id !== track.set_video_id
+          : t.id !== track.id
       );
+
+      // 0ms Optimistic UI removal (apenas se esta playlist ainda estiver selecionada)
+      if (isCurrentlySelected) {
+        setPlaylistTracks(updatedTracks);
+      }
 
       try {
         await invoke("remove_track_from_playlist", {
@@ -1001,15 +1033,13 @@ function AppContent({
           setVideoId: track.set_video_id || null,
         });
 
-        setPlaylistTracks((current) => {
-          LocalCacheService.saveCachedPlaylistTracks(playlistId, current);
-          return current;
-        });
-
+        LocalCacheService.saveCachedPlaylistTracks(playlistId, updatedTracks);
         showPlaylistToast(`"${track.title}" removida da playlist.`);
       } catch (err) {
-        // Rollback on network failure
-        setPlaylistTracks(previousTracks);
+        // Rollback seguro sem corromper outra playlist aberta durante o await
+        if (selectedPlaylistRef.current?.id === playlistId) {
+          setPlaylistTracks(previousTracks);
+        }
         setErrorMessage(`Erro ao remover música da playlist: ${String(err)}`);
       }
     },
@@ -1058,7 +1088,9 @@ function AppContent({
             enrichedReordered.splice(toIndex, 0, enrichedMoved);
             workingMoved = enrichedMoved;
             workingReordered = enrichedReordered;
-            setPlaylistTracks(enrichedReordered);
+            if (selectedPlaylistRef.current?.id === playlistId) {
+              setPlaylistTracks(enrichedReordered);
+            }
             LocalCacheService.saveCachedPlaylistTracks(playlistId, enrichedReordered);
           }
         }
@@ -1086,7 +1118,9 @@ function AppContent({
           wasAdjacentToEnd,
         });
       } catch (err) {
-        setPlaylistTracks(previousTracks);
+        if (selectedPlaylistRef.current?.id === playlistId) {
+          setPlaylistTracks(previousTracks);
+        }
         LocalCacheService.saveCachedPlaylistTracks(playlistId, previousTracks);
         setErrorMessage(`Erro ao reordenar música na playlist: ${String(err)}`);
       }
@@ -1100,7 +1134,7 @@ function AppContent({
         await invoke("edit_playlist_metadata", {
           playlistId,
           title,
-          description: description || null,
+          description: description !== undefined ? description : null,
         });
 
         setPlaylists((prev) => {
@@ -1225,6 +1259,7 @@ function AppContent({
     const q = (customQuery !== undefined ? customQuery : searchQuery).trim();
     if (!q) return;
 
+    const reqId = ++searchRequestIdRef.current;
     setIsSearching(true);
     setHasSearched(true);
     setActiveTab("search");
@@ -1235,6 +1270,7 @@ function AppContent({
       try {
         const queryLower = q.toLowerCase();
         const downloaded = await DownloadsService.getDownloadedTracks();
+        if (searchRequestIdRef.current !== reqId) return;
         const matchedTracks: Track[] = downloaded
           .filter(
             (t) =>
@@ -1266,9 +1302,13 @@ function AppContent({
             : `Modo Offline: Nenhuma faixa baixada encontrada para "${q}".`
         );
       } catch (err) {
-        setErrorMessage(`Erro na busca local offline: ${String(err)}`);
+        if (searchRequestIdRef.current === reqId) {
+          setErrorMessage(`Erro na busca local offline: ${String(err)}`);
+        }
       } finally {
-        setIsSearching(false);
+        if (searchRequestIdRef.current === reqId) {
+          setIsSearching(false);
+        }
       }
       return;
     }
@@ -1281,12 +1321,17 @@ function AppContent({
           return [] as Album[];
         }),
       ]);
+      if (searchRequestIdRef.current !== reqId) return;
       setSearchResults(tracks);
       setSearchAlbums(albumsResult);
     } catch (err) {
-      setErrorMessage(`Erro na busca: ${String(err)}`);
+      if (searchRequestIdRef.current === reqId) {
+        setErrorMessage(`Erro na busca: ${String(err)}`);
+      }
     } finally {
-      setIsSearching(false);
+      if (searchRequestIdRef.current === reqId) {
+        setIsSearching(false);
+      }
     }
   }, [searchQuery, isOnline, albums, showPlaylistToast, setErrorMessage]);
 
@@ -1364,56 +1409,56 @@ function AppContent({
     closeNowPlaying();
   }, [playlistScrollPosRef, closeNowPlaying, pushHistoryEntry]);
 
-  // Navegação Determinística do Histórico (Item 114 - Resolução de Desync)
+  // Navegação Determinística do Histórico (guard síncrono sem janela cega de timeout)
   const navigateToHistoryEntry = useCallback(
     (target: NavigationHistoryEntry) => {
       isHistoryNavigatingRef.current = true;
-      closeNowPlaying();
+      try {
+        closeNowPlaying();
 
-      if (target.tab === "library") {
-        setActiveTab("library");
-        if (target.artist) {
-          handleSelectArtist(target.artist);
-        } else if (target.playlist) {
-          handleSelectPlaylist(target.playlist);
-        } else if (target.album) {
-          handleSelectAlbum(target.album);
-        } else {
+        if (target.tab === "library") {
+          setActiveTab("library");
+          if (target.artist) {
+            handleSelectArtist(target.artist);
+          } else if (target.playlist) {
+            handleSelectPlaylist(target.playlist);
+          } else if (target.album) {
+            handleSelectAlbum(target.album);
+          } else {
+            setSelectedPlaylist(null);
+            setSelectedAlbum(null);
+            setAlbumDetail(null);
+            setSelectedArtist(null);
+            setArtistDetail(null);
+            playlistScrollPosRef.current = 0;
+            requestAnimationFrame(() => {
+              if (mainScrollRef.current) mainScrollRef.current.scrollTop = libraryScrollPosRef.current;
+            });
+          }
+        } else if (target.tab === "search") {
+          setActiveTab("search");
           setSelectedPlaylist(null);
           setSelectedAlbum(null);
           setAlbumDetail(null);
           setSelectedArtist(null);
           setArtistDetail(null);
-          playlistScrollPosRef.current = 0;
-          requestAnimationFrame(() => {
-            if (mainScrollRef.current) mainScrollRef.current.scrollTop = libraryScrollPosRef.current;
-          });
-        }
-      } else if (target.tab === "search") {
-        setActiveTab("search");
-        setSelectedPlaylist(null);
-        setSelectedAlbum(null);
-        setAlbumDetail(null);
-        setSelectedArtist(null);
-        setArtistDetail(null);
-        if (target.searchQuery !== undefined) {
-          setSearchQuery(target.searchQuery);
-          if (target.searchQuery.trim().length > 0) {
-            handleSearch(undefined, target.searchQuery);
+          if (target.searchQuery !== undefined) {
+            setSearchQuery(target.searchQuery);
+            if (target.searchQuery.trim().length > 0) {
+              handleSearch(undefined, target.searchQuery);
+            }
           }
+        } else if (target.tab === "stats") {
+          setActiveTab("stats");
+          setSelectedPlaylist(null);
+          setSelectedAlbum(null);
+          setAlbumDetail(null);
+          setSelectedArtist(null);
+          setArtistDetail(null);
         }
-      } else if (target.tab === "stats") {
-        setActiveTab("stats");
-        setSelectedPlaylist(null);
-        setSelectedAlbum(null);
-        setAlbumDetail(null);
-        setSelectedArtist(null);
-        setArtistDetail(null);
-      }
-
-      setTimeout(() => {
+      } finally {
         isHistoryNavigatingRef.current = false;
-      }, 120);
+      }
     },
     [
       closeNowPlaying,
@@ -1427,24 +1472,24 @@ function AppContent({
   );
 
   const handleGoBack = useCallback(() => {
-    if (historyIndexRef.current <= 0) return;
-    const targetIdx = historyIndexRef.current - 1;
-    const target = historyStackRef.current[targetIdx];
+    const { stack, index } = historyStateRef.current;
+    if (index <= 0) return;
+    const targetIdx = index - 1;
+    const target = stack[targetIdx];
     if (!target) return;
 
-    historyIndexRef.current = targetIdx;
-    setHistoryIndex(targetIdx);
+    setHistoryState((prev) => ({ ...prev, index: targetIdx }));
     navigateToHistoryEntry(target);
   }, [navigateToHistoryEntry]);
 
   const handleGoForward = useCallback(() => {
-    if (historyIndexRef.current >= historyStackRef.current.length - 1) return;
-    const targetIdx = historyIndexRef.current + 1;
-    const target = historyStackRef.current[targetIdx];
+    const { stack, index } = historyStateRef.current;
+    if (index >= stack.length - 1) return;
+    const targetIdx = index + 1;
+    const target = stack[targetIdx];
     if (!target) return;
 
-    historyIndexRef.current = targetIdx;
-    setHistoryIndex(targetIdx);
+    setHistoryState((prev) => ({ ...prev, index: targetIdx }));
     navigateToHistoryEntry(target);
   }, [navigateToHistoryEntry]);
 
@@ -1483,9 +1528,9 @@ function AppContent({
     };
   }, [handleGoBack, handleGoForward]);
 
-  // Reprodução de Álbuns
+  // Reprodução de Álbuns e coleções
   const handlePlayAlbum = useCallback(
-    (tracks: Track[], startIndex = 0, shuffle = false) => {
+    (tracks: Track[], startIndex = 0, shuffle = false, collectionId?: string) => {
       if (!tracks || tracks.length === 0) return;
       let queue = !NetworkService.isOnline()
         ? tracks.filter((t) => DownloadsService.isDownloaded(t.id))
@@ -1502,9 +1547,31 @@ function AppContent({
         startIdx = 0;
       }
       const trackToPlay = queue[startIdx] || queue[0];
-      playTrackWithQueue(trackToPlay, queue, startIdx, selectedAlbum?.id);
+      playTrackWithQueue(trackToPlay, queue, startIdx, collectionId ?? selectedAlbum?.id);
     },
     [playTrackWithQueue, selectedAlbum]
+  );
+
+  const handlePlayArtistTracks = useCallback(
+    (tracks: Track[], startIndex = 0, shuffle = false) => {
+      handlePlayAlbum(tracks, startIndex, shuffle, artistDetail?.id || selectedArtist?.id);
+    },
+    [handlePlayAlbum, artistDetail?.id, selectedArtist?.id]
+  );
+
+  const handleOpenCommandPalette = useCallback(() => setIsCommandPaletteOpen(true), []);
+  const handleCloseCommandPalette = useCallback(() => setIsCommandPaletteOpen(false), []);
+  const handleOpenCreatePlaylist = useCallback(() => setIsCreatePlaylistOpen(true), []);
+  const handleOpenSettings = useCallback(() => setIsSettingsOpen(true), []);
+  const handleCloseSettings = useCallback(() => setIsSettingsOpen(false), []);
+  const handleOpenQueue = useCallback(() => openNowPlaying("queue"), [openNowPlaying]);
+  const handleOpenLyrics = useCallback(() => openNowPlaying("lyrics"), [openNowPlaying]);
+  const handleSearchFromPalette = useCallback(
+    (q: string) => {
+      setSearchQuery(q);
+      handleSearch(undefined, q);
+    },
+    [handleSearch]
   );
 
   const handlePlayAlbumTrack = useCallback(
@@ -1641,7 +1708,7 @@ function AppContent({
             }
           }
           if (tracks && tracks.length > 0) {
-            handlePlayAlbum(tracks, 0, shuffle);
+            handlePlayAlbum(tracks, 0, shuffle, item.album.id);
           }
         } catch (err) {
           console.error("Erro ao reproduzir álbum via menu de contexto:", err);
@@ -1865,34 +1932,34 @@ function AppContent({
         className={`flex-col h-full w-full bg-[#0b0c10] text-[#e0e2ec] overflow-hidden relative ${isMiniPlayer ? "hidden" : "flex"
           }`}
       >
-        {/* Fundo Dinâmico Aurora de Alta Resolução */}
-        <div
-          className="fixed inset-0 pointer-events-none overflow-hidden z-0 transition-opacity duration-300"
-          style={{ opacity: auroraIntensity / 100 }}
-        >
-          <div className="absolute -top-[15%] -left-[10%] w-[60vw] h-[60vw] rounded-full aurora-blob-1 blur-[90px] opacity-90" />
-          <div className="absolute top-[15%] -right-[10%] w-[55vw] h-[55vw] rounded-full aurora-blob-2 blur-[100px] opacity-80" />
-          <div className="absolute -bottom-[15%] left-[20%] w-[50vw] h-[50vw] rounded-full aurora-blob-3 blur-[90px] opacity-85" />
-          <div className="absolute inset-0 bg-[#0b0c10]/45 backdrop-blur-[1px]" />
-        </div>
+        {/* Fundo Dinâmico Aurora de Alta Resolução (desmontado quando intensidade = 0%) */}
+        {auroraIntensity > 0 && (
+          <div
+            className="fixed inset-0 pointer-events-none overflow-hidden z-0 transition-opacity duration-300"
+            style={{ opacity: auroraIntensity / 100 }}
+          >
+            <div className="absolute -top-[15%] -left-[10%] w-[60vw] h-[60vw] rounded-full aurora-blob-1 blur-[90px] opacity-90" />
+            <div className="absolute top-[15%] -right-[10%] w-[55vw] h-[55vw] rounded-full aurora-blob-2 blur-[100px] opacity-80" />
+            <div className="absolute -bottom-[15%] left-[20%] w-[50vw] h-[50vw] rounded-full aurora-blob-3 blur-[90px] opacity-85" />
+            <div className="absolute inset-0 bg-[#0b0c10]/45 backdrop-blur-[1px]" />
+          </div>
+        )}
 
         {/* Barra de Título Customizada */}
         <TitleBar
-          auth={auth}
           activeTab={activeTab}
           selectedPlaylist={selectedPlaylist}
           selectedAlbum={selectedAlbum}
           selectedArtist={selectedArtist}
-          currentTrack={currentTrack}
           isNowPlayingOpen={isNowPlayingOpen}
           nowPlayingTab={nowPlayingTab}
           showLyrics={showLyrics}
-          canGoBack={historyIndex > 0}
-          canGoForward={historyIndex < historyStack.length - 1}
+          canGoBack={historyState.index > 0}
+          canGoForward={historyState.index < historyState.stack.length - 1}
           onGoBack={handleGoBack}
           onGoForward={handleGoForward}
           isHeaderScrolled={isHeaderScrolled}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenCommandPalette={handleOpenCommandPalette}
         />
 
         {/* Corpo Principal (Sidebar + Conteúdo Central) */}
@@ -1903,7 +1970,7 @@ function AppContent({
             playlists={displayedPlaylists}
             isLoadingPlaylists={isLoadingPlaylists}
             onRefreshPlaylists={loadPlaylists}
-            onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
+            onCreatePlaylist={handleOpenCreatePlaylist}
             selectedPlaylist={selectedPlaylist}
             onSelectPlaylist={handleSelectPlaylist}
             albums={displayedAlbums}
@@ -1920,7 +1987,7 @@ function AppContent({
             isCheckingAuth={isCheckingAuth}
             onRefreshAuth={handleRefreshAuth}
             onGoogleLogin={handleGoogleLogin}
-            onOpenSettings={() => setIsSettingsOpen(true)}
+            onOpenSettings={handleOpenSettings}
             playlistHistory={playlistHistory}
             pinnedPlaylistIds={pinnedPlaylistIds}
             setPinnedPlaylistIds={setPinnedPlaylistIds}
@@ -1999,7 +2066,7 @@ function AppContent({
                         isPlaying={isPlaying}
                         loadingTrackId={loadingTrackId}
                         onBack={handleBackFromArtist}
-                        onPlayArtistTracks={handlePlayAlbum}
+                        onPlayArtistTracks={handlePlayArtistTracks}
                         onPlayTrack={(track, idx, customQueue) =>
                           playTrackWithQueue(
                             track,
@@ -2350,8 +2417,8 @@ function AppContent({
                             onPlayAlbumQuick={handlePlayAlbumQuick}
                             onTogglePin={handleTogglePinPlaylist}
                             onTogglePlayPause={togglePlayPause}
-                            onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
-                            onSwitchSection={(sec) => setLibrarySection(sec)}
+                            onCreatePlaylist={handleOpenCreatePlaylist}
+                            onSwitchSection={setLibrarySection}
                             searchQuery={librarySearchQuery}
                             sortBy={librarySortBy}
                             density={libraryDensity}
@@ -2363,7 +2430,7 @@ function AppContent({
                             pinnedPlaylistIds={pinnedPlaylistIds}
                             onSelectPlaylist={handleSelectPlaylist}
                             onTogglePinPlaylist={handleTogglePinPlaylist}
-                            onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
+                            onCreatePlaylist={handleOpenCreatePlaylist}
                             onPlayPlaylistQuick={handlePlayPlaylistQuick}
                             activeCollectionId={activeCollectionId}
                             isPlaying={isPlaying}
@@ -2463,7 +2530,7 @@ function AppContent({
       {/* Modal Central de Configurações */}
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
+        onClose={handleCloseSettings}
         auth={auth}
         isCheckingAuth={isCheckingAuth}
         onRefreshAuth={handleRefreshAuth}
@@ -2475,7 +2542,7 @@ function AppContent({
       {/* Paleta de Comandos Rápidos (Spotlight Musical Ctrl+K) */}
       <CommandPalette
         isOpen={isCommandPaletteOpen}
-        onClose={() => setIsCommandPaletteOpen(false)}
+        onClose={handleCloseCommandPalette}
         playlists={displayedPlaylists}
         albums={displayedAlbums}
         isPlaying={isPlaying}
@@ -2484,18 +2551,15 @@ function AppContent({
         onPlayPlaylistQuick={handlePlayPlaylistQuick}
         onSelectAlbum={handleSelectAlbum}
         onPlayAlbumQuick={handlePlayAlbumQuick}
-        onSearchCatalog={(q) => {
-          setSearchQuery(q);
-          handleSearch(undefined, q);
-        }}
+        onSearchCatalog={handleSearchFromPalette}
         onTogglePlayPause={togglePlayPause}
         onNextTrack={handleNextTrack}
         onToggleShuffle={toggleShuffle}
         onToggleMiniPlayer={toggleMiniPlayer}
-        onOpenQueue={() => openNowPlaying("queue")}
-        onOpenLyrics={() => openNowPlaying("lyrics")}
-        onCreatePlaylist={() => setIsCreatePlaylistOpen(true)}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenQueue={handleOpenQueue}
+        onOpenLyrics={handleOpenLyrics}
+        onCreatePlaylist={handleOpenCreatePlaylist}
+        onOpenSettings={handleOpenSettings}
       />
 
       {/* Modais de Manipulação de Playlists (Sugestão 2.4) */}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   ListPlus,
   ListMusic,
@@ -32,7 +32,7 @@ export interface TrackContextMenuProps {
   onClose: () => void;
 }
 
-export function TrackContextMenu({
+export const TrackContextMenu = React.memo(function TrackContextMenu({
   track,
   position,
   contextPlaylistId,
@@ -43,19 +43,49 @@ export function TrackContextMenu({
   const { isLiked, toggleLike } = useLikedTrack(track);
   const { isDownloaded, isDownloading, progress } = useTrackDownload(track);
   const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const isClosingRef = useRef(false);
   const [isClosing, setIsClosing] = useState(false);
 
-  const handleClose = useCallback(() => {
-    if (isClosing) return;
-    setIsClosing(true);
-    setTimeout(() => {
-      onClose();
-      setIsClosing(false);
-    }, 120);
-  }, [isClosing, onClose]);
+  const isOpen = Boolean(track && position);
 
-  // Fecha o menu ao clicar fora ou pressionar Escape
+  // Reseta estado de fechamento e cancela timers pendentes ao abrir um novo item
   useEffect(() => {
+    if (isOpen) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      isClosingRef.current = false;
+      setIsClosing(false);
+    }
+  }, [isOpen, track?.id, position?.x, position?.y]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleClose = useCallback(() => {
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
+    setIsClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      isClosingRef.current = false;
+      setIsClosing(false);
+      onClose();
+    }, 120);
+  }, [onClose]);
+
+  // Só registra listeners globais enquanto o menu estiver aberto e ignora scroll interno
+  useEffect(() => {
+    if (!isOpen) return;
+
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         handleClose();
@@ -68,18 +98,25 @@ export function TrackContextMenu({
       }
     }
 
+    function handleScroll(e: Event) {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      handleClose();
+    }
+
     window.addEventListener("mousedown", handleClickOutside);
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", handleClose, true);
+    window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleClose);
 
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleClose, true);
+      window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleClose);
     };
-  }, [handleClose]);
+  }, [isOpen, handleClose]);
 
   if (!track || !position) return null;
 
@@ -390,4 +427,4 @@ export function TrackContextMenu({
       </div>
     </>
   );
-}
+});

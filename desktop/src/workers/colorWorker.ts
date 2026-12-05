@@ -81,5 +81,22 @@ self.onmessage = (e: MessageEvent<ColorWorkerMessage>) => {
 
     const result: ColorWorkerResult = { c1, c2, c3 };
     self.postMessage({ trackId, result } satisfies ColorWorkerResponse);
+  } else {
+    // Fallback neutro para capas P&B ou monocromáticas onde todos os pixels foram filtrados
+    let sumLum = 0;
+    let totalSamples = 0;
+    for (let i = 0; i < data.length; i += step) {
+      if (data[i + 3] < 128) continue;
+      sumLum += (data[i] + data[i + 1] + data[i + 2]) / 3;
+      totalSamples++;
+    }
+    const avgLum = totalSamples > 0 ? Math.round(sumLum / totalSamples) : 120;
+    const base = Math.max(72, Math.min(180, avgLum));
+    const result: ColorWorkerResult = {
+      c1: { r: base, g: Math.min(255, base + 6), b: Math.min(255, base + 18) },
+      c2: { r: Math.max(40, base - 24), g: Math.max(40, base - 16), b: base },
+      c3: { r: Math.max(30, base - 38), g: Math.max(30, base - 32), b: Math.max(45, base - 14) },
+    };
+    self.postMessage({ trackId, result } satisfies ColorWorkerResponse);
   }
 };

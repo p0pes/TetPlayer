@@ -3,6 +3,9 @@ import { Playlist, Track, Album, AlbumDetail, ArtistDetail } from "../types";
 import { clearLyricsCache } from "../hooks/useLyrics";
 import { LikesService } from "./likes";
 
+export const DOWNLOADED_TRACK_IDS_KEY = "tetplayer_downloaded_track_ids";
+export const DOWNLOADED_COLLECTIONS_KEY = "tetplayer_downloaded_collection_ids";
+
 const PLAYLISTS_CACHE_KEY = "tetplayer_cache_playlists";
 const PLAYLIST_TRACKS_CACHE_PREFIX = "tetplayer_cache_tracks_";
 const PLAYLISTS_LRU_KEY = "tetplayer_cache_playlist_lru";
@@ -12,6 +15,45 @@ const ALBUMS_CACHE_KEY = "tetplayer_cache_albums";
 const ALBUM_DETAIL_CACHE_PREFIX = "tetplayer_cache_album_";
 const ALBUMS_LRU_KEY = "tetplayer_cache_album_lru";
 const MAX_CACHED_ALBUMS = 25;
+
+const ARTIST_DETAIL_CACHE_PREFIX = "tetplayer_cache_artist_";
+const ARTISTS_LRU_KEY = "tetplayer_cache_artist_lru";
+const MAX_CACHED_ARTISTS = 20;
+
+function getArtistLruList(): string[] {
+  try {
+    const data = localStorage.getItem(ARTISTS_LRU_KEY);
+    return data ? (JSON.parse(data) as string[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveArtistLruList(list: string[]): void {
+  try {
+    localStorage.setItem(ARTISTS_LRU_KEY, JSON.stringify(list));
+  } catch {
+    // ignore
+  }
+}
+
+function touchArtistLru(artistKey: string): void {
+  const list = getArtistLruList().filter((id) => id !== artistKey);
+  list.unshift(artistKey);
+
+  while (list.length > MAX_CACHED_ARTISTS) {
+    const evictedKey = list.pop();
+    if (evictedKey) {
+      try {
+        localStorage.removeItem(`${ARTIST_DETAIL_CACHE_PREFIX}${evictedKey}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  saveArtistLruList(list);
+}
 
 function getAlbumLruList(): string[] {
   try {
@@ -33,7 +75,7 @@ function saveAlbumLruList(list: string[]): void {
 function getProtectedCollectionIds(): Set<string> {
   const protectedIds = new Set<string>();
   try {
-    const raw = localStorage.getItem("tetplayer_downloaded_collection_ids");
+    const raw = localStorage.getItem(DOWNLOADED_COLLECTIONS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -43,7 +85,7 @@ function getProtectedCollectionIds(): Set<string> {
       }
     }
 
-    const rawTracks = localStorage.getItem("tetplayer_downloaded_ids");
+    const rawTracks = localStorage.getItem(DOWNLOADED_TRACK_IDS_KEY);
     if (rawTracks) {
       const downloadedTrackIds = new Set<string>(JSON.parse(rawTracks) || []);
       if (downloadedTrackIds.size > 0) {
@@ -183,12 +225,11 @@ export const LocalCacheService = {
     this.saveToDbCache(PLAYLISTS_CACHE_KEY, serialized).catch(() => {});
   },
 
-  // Obter faixas em cache de uma playlist específica (0ms instant display síncrono)
+  // Obter faixas em cache de uma playlist específica (0ms instant display síncrono, sem escrita síncrona em leitura)
   getCachedPlaylistTracks(playlistId: string): Track[] | null {
     try {
       const data = localStorage.getItem(`${PLAYLIST_TRACKS_CACHE_PREFIX}${playlistId}`);
       if (!data) return null;
-      touchPlaylistLru(playlistId);
       const parsed = JSON.parse(data) as Track[];
       if (playlistId === "VLLM") {
         LikesService.syncLikedTracks(parsed);
@@ -211,12 +252,17 @@ export const LocalCacheService = {
       touchPlaylistLru(playlistId);
       localStorage.setItem(cacheKey, serialized);
     } catch {
-      // Em caso de cota excedida no localStorage, poda forçada das 5 playlists mais antigas
+      // Em caso de cota excedida no localStorage, poda forçada das 5 playlists mais antigas não protegidas
       try {
+        const protectedIds = getProtectedCollectionIds();
         const list = getLruList();
-        const toEvict = list.splice(Math.max(0, list.length - 5), 5);
-        for (const evictedId of toEvict) {
-          localStorage.removeItem(`${PLAYLIST_TRACKS_CACHE_PREFIX}${evictedId}`);
+        let evicted = 0;
+        for (let i = list.length - 1; i >= 0 && evicted < 5; i--) {
+          const candidateId = list[i];
+          if (candidateId === playlistId || protectedIds.has(candidateId)) continue;
+          localStorage.removeItem(`${PLAYLIST_TRACKS_CACHE_PREFIX}${candidateId}`);
+          list.splice(i, 1);
+          evicted++;
         }
         saveLruList(list);
         localStorage.setItem(cacheKey, serialized);
@@ -252,12 +298,11 @@ export const LocalCacheService = {
     this.saveToDbCache(ALBUMS_CACHE_KEY, serialized).catch(() => {});
   },
 
-  // Obter detalhes de um álbum em cache (0ms instant display síncrono)
+  // Obter detalhes de um álbum em cache (0ms instant display síncrono, sem escrita síncrona em leitura)
   getCachedAlbumDetail(albumId: string): AlbumDetail | null {
     try {
       const data = localStorage.getItem(`${ALBUM_DETAIL_CACHE_PREFIX}${albumId}`);
       if (!data) return null;
-      touchAlbumLru(albumId);
       return JSON.parse(data) as AlbumDetail;
     } catch {
       return null;
@@ -274,10 +319,15 @@ export const LocalCacheService = {
       localStorage.setItem(cacheKey, serialized);
     } catch {
       try {
+        const protectedIds = getProtectedCollectionIds();
         const list = getAlbumLruList();
-        const toEvict = list.splice(Math.max(0, list.length - 5), 5);
-        for (const evictedId of toEvict) {
-          localStorage.removeItem(`${ALBUM_DETAIL_CACHE_PREFIX}${evictedId}`);
+        let evicted = 0;
+        for (let i = list.length - 1; i >= 0 && evicted < 5; i--) {
+          const candidateId = list[i];
+          if (candidateId === albumId || protectedIds.has(candidateId)) continue;
+          localStorage.removeItem(`${ALBUM_DETAIL_CACHE_PREFIX}${candidateId}`);
+          list.splice(i, 1);
+          evicted++;
         }
         saveAlbumLruList(list);
         localStorage.setItem(cacheKey, serialized);
@@ -292,7 +342,7 @@ export const LocalCacheService = {
   // Inicialização e hidratação do cache a partir do SQLite nativo (#83)
   getCachedArtistDetail(artistKey: string): ArtistDetail | null {
     try {
-      const data = localStorage.getItem(`tetplayer_cache_artist_${artistKey}`);
+      const data = localStorage.getItem(`${ARTIST_DETAIL_CACHE_PREFIX}${artistKey}`);
       if (!data) return null;
       return JSON.parse(data) as ArtistDetail;
     } catch {
@@ -301,12 +351,23 @@ export const LocalCacheService = {
   },
 
   saveCachedArtistDetail(artistKey: string, detail: ArtistDetail): void {
-    const cacheKey = `tetplayer_cache_artist_${artistKey}`;
+    const cacheKey = `${ARTIST_DETAIL_CACHE_PREFIX}${artistKey}`;
     const serialized = JSON.stringify(detail);
     try {
+      touchArtistLru(artistKey);
       localStorage.setItem(cacheKey, serialized);
     } catch {
-      // quota fallback
+      try {
+        const list = getArtistLruList();
+        const toEvict = list.splice(Math.max(0, list.length - 5), 5);
+        for (const evictedKey of toEvict) {
+          localStorage.removeItem(`${ARTIST_DETAIL_CACHE_PREFIX}${evictedKey}`);
+        }
+        saveArtistLruList(list);
+        localStorage.setItem(cacheKey, serialized);
+      } catch {
+        // quota fallback
+      }
     }
     this.saveToDbCache(cacheKey, serialized).catch(() => {});
   },
@@ -350,23 +411,31 @@ export const LocalCacheService = {
     }
   },
 
-  // Limpeza de cache temporário (preserva histórico de reprodução e playlists fixadas)
+  // Limpeza de cache temporário (preserva histórico de reprodução, playlists fixadas e coleções offline)
   async clearCache(): Promise<void> {
     try {
       const protectedIds = getProtectedCollectionIds();
+      const preservedDbKeys: string[] = [];
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key) continue;
         if (key.startsWith(PLAYLIST_TRACKS_CACHE_PREFIX)) {
           const id = key.slice(PLAYLIST_TRACKS_CACHE_PREFIX.length);
-          if (protectedIds.has(id)) continue;
+          if (protectedIds.has(id)) {
+            preservedDbKeys.push(key);
+            continue;
+          }
         }
         if (key.startsWith(ALBUM_DETAIL_CACHE_PREFIX)) {
           const id = key.slice(ALBUM_DETAIL_CACHE_PREFIX.length);
-          if (protectedIds.has(id)) continue;
+          if (protectedIds.has(id)) {
+            preservedDbKeys.push(key);
+            continue;
+          }
         }
         if ((key === PLAYLISTS_CACHE_KEY || key === ALBUMS_CACHE_KEY) && protectedIds.size > 0) {
+          preservedDbKeys.push(key);
           continue;
         }
         if (key.startsWith("tetplayer_cache_") || key.startsWith("tetplayer_palette_")) {
@@ -380,12 +449,13 @@ export const LocalCacheService = {
           // ignore
         }
       });
-      saveLruList([]);
-      saveAlbumLruList([]);
+      saveLruList(getLruList().filter((id) => protectedIds.has(id)));
+      saveAlbumLruList(getAlbumLruList().filter((id) => protectedIds.has(id)));
+      saveArtistLruList([]);
 
-      // Limpa cache na tabela app_cache do SQLite nativo
+      // Limpa cache na tabela app_cache do SQLite nativo preservando coleções offline protegidas
       try {
-        await invoke("clear_all_db_cache");
+        await invoke("clear_all_db_cache", { preservedKeys: preservedDbKeys });
       } catch (err) {
         console.warn("Falha ao limpar cache SQLite nativo:", err);
       }
@@ -395,6 +465,15 @@ export const LocalCacheService = {
         clearLyricsCache();
       } catch {
         // ignore
+      }
+
+      // Notifica consumidores em memória (ex: useAuroraColor) para descartar paletas em RAM
+      if (typeof window !== "undefined") {
+        try {
+          window.dispatchEvent(new CustomEvent("tetplayer:cache-cleared"));
+        } catch {
+          // ignore
+        }
       }
     } catch (err) {
       console.warn("Erro ao limpar cache local:", err);

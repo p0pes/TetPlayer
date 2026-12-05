@@ -28,7 +28,7 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost; script-src 'self' https://www.youtube.com https://s.ytimg.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.googleusercontent.com https://*.ggpht.com https://*.ytimg.com https://img.youtube.com https://www.gstatic.com; media-src 'self' blob: data: https://*.googlevideo.com https://*.youtube.com; frame-src https://www.youtube.com https://www.youtube-nocookie.com; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost https://api.github.com https://raw.githubusercontent.com https://lrclib.net https://*.googlevideo.com https://www.youtube.com https://*.googleusercontent.com https://*.ggpht.com https://*.ytimg.com; worker-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'self'"
     }
   },
   "bundle": {

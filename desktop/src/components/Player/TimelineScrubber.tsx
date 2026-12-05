@@ -1,6 +1,6 @@
 import { memo, useCallback, useState, useRef, useEffect, useMemo } from "react";
 import { usePlaybackProgress } from "../../context/PlayerContext";
-import { formatTime, getCachedLyrics, parseLrc } from "../../hooks/useLyrics";
+import { formatTime, getCachedLyrics, parseLrc, subscribeLyricsCache } from "../../hooks/useLyrics";
 import { Track, LyricLine } from "../../types";
 
 export interface TimelineScrubberProps {
@@ -64,11 +64,22 @@ export const TimelineScrubber = memo(function TimelineScrubber({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const isDraggingRef = useRef(false);
+  const hasDraggedRef = useRef(false);
   const dragValueRef = useRef(0);
+  const [lyricsCacheVersion, setLyricsCacheVersion] = useState(0);
 
+  const isDisabled = disabled || duration <= 0;
   const displayTime = isDragging ? dragValue : currentTime;
 
-  // Letras em cache para o tooltip do hover
+  useEffect(() => {
+    const trackId = currentTrack?.id;
+    if (!trackId) return;
+    return subscribeLyricsCache(() => {
+      setLyricsCacheVersion((v) => v + 1);
+    });
+  }, [currentTrack?.id]);
+
+  // Letras em cache para o tooltip do hover (reage automaticamente ao carregamento assíncrono)
   const parsedLyrics = useMemo<LyricLine[]>(() => {
     if (!currentTrack?.id) return [];
     const cached = getCachedLyrics(currentTrack.id);
@@ -76,47 +87,55 @@ export const TimelineScrubber = memo(function TimelineScrubber({
       return parseLrc(cached.synced);
     }
     return [];
-  }, [currentTrack?.id]);
+  }, [currentTrack?.id, lyricsCacheVersion]);
 
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (isDisabled) return;
       const val = parseFloat(e.target.value);
       dragValueRef.current = val;
+      hasDraggedRef.current = true;
       setDragValue(val);
 
       if (!isDraggingRef.current) {
         onSeek(val);
       }
     },
-    [onSeek]
+    [isDisabled, onSeek]
   );
 
   const handlePointerDown = useCallback(
     (e: React.PointerEvent<HTMLInputElement>) => {
+      if (isDisabled) return;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
         // Ignorado em ambientes de teste sem suporte
       }
       isDraggingRef.current = true;
+      hasDraggedRef.current = false;
       dragValueRef.current = currentTime;
       setIsDragging(true);
       setDragValue(currentTime);
     },
-    [currentTime]
+    [isDisabled, currentTime]
   );
 
   const handlePointerUp = useCallback(() => {
     if (isDraggingRef.current) {
       isDraggingRef.current = false;
+      const shouldCommit = hasDraggedRef.current;
+      hasDraggedRef.current = false;
       setIsDragging(false);
-      onSeek(dragValueRef.current);
+      if (shouldCommit) {
+        onSeek(dragValueRef.current);
+      }
     }
   }, [onSeek]);
 
   const handleMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (disabled || duration <= 0 || !containerRef.current) return;
+      if (isDisabled || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
       const relativeX = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
       const ratio = rect.width > 0 ? relativeX / rect.width : 0;
@@ -131,7 +150,7 @@ export const TimelineScrubber = memo(function TimelineScrubber({
         lyric: snippet,
       });
     },
-    [disabled, duration, parsedLyrics]
+    [isDisabled, duration, parsedLyrics]
   );
 
   const handleMouseLeave = useCallback(() => {
@@ -143,8 +162,12 @@ export const TimelineScrubber = memo(function TimelineScrubber({
     const handleWindowPointerUp = () => {
       if (isDraggingRef.current) {
         isDraggingRef.current = false;
+        const shouldCommit = hasDraggedRef.current;
+        hasDraggedRef.current = false;
         setIsDragging(false);
-        onSeek(dragValueRef.current);
+        if (shouldCommit) {
+          onSeek(dragValueRef.current);
+        }
       }
     };
     window.addEventListener("pointerup", handleWindowPointerUp);
@@ -170,11 +193,11 @@ export const TimelineScrubber = memo(function TimelineScrubber({
         onMouseLeave={handleMouseLeave}
         className="relative flex-1 py-2 flex items-center group cursor-pointer"
       >
-        {/* Tooltip de Preview no Hover (Timestamp + Trecho da Letra) */}
-        {hoverState && !disabled && (
+        {/* Tooltip de Preview no Hover (GPU translate3d sem layout thrashing) */}
+        {hoverState && !isDisabled && (
           <div
-            className="absolute bottom-full mb-2 z-50 pointer-events-none transform -translate-x-1/2 flex flex-col items-center animate-view-fade"
-            style={{ left: `${hoverState.x}px` }}
+            className="absolute left-0 bottom-full mb-2 z-50 pointer-events-none flex flex-col items-center animate-view-fade will-change-transform"
+            style={{ transform: `translate3d(${hoverState.x}px, 0, 0) translateX(-50%)` }}
           >
             <div className="bg-[#12141c]/95 border border-[#2b3042] text-white px-2.5 py-1.5 rounded-lg shadow-xl shadow-black/60 flex flex-col items-center gap-1 max-w-[200px] text-center backdrop-blur-md">
               <span className="font-mono text-[11px] font-bold text-[var(--accent-text)]">
@@ -201,7 +224,7 @@ export const TimelineScrubber = memo(function TimelineScrubber({
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          disabled={disabled}
+          disabled={isDisabled}
           aria-label="Posição da música na linha do tempo"
           aria-valuemin={0}
           aria-valuemax={duration || 100}

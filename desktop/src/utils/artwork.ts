@@ -68,10 +68,15 @@ export function upgradeArtworkQuality(
   return clean;
 }
 
+const TRANSPARENT_FALLBACK_PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 /**
  * Fallback resiliente para o evento onError de imagens de capa:
  * Se maxresdefault.jpg (1280x720) não existir para vídeos antigos (404),
  * cai progressivamente para sddefault (640x480) e hqdefault (480x360).
+ * No fallback terminal, evita aplicar `display: none` imperativo que ocultaria capas válidas
+ * futuras quando o nó `<img>` é reutilizado pelo React.
  */
 export function handleArtworkError(
   e: React.SyntheticEvent<HTMLImageElement, Event>,
@@ -79,6 +84,8 @@ export function handleArtworkError(
 ) {
   const img = e.currentTarget;
   const currentSrc = img.src;
+
+  if (currentSrc === TRANSPARENT_FALLBACK_PIXEL) return;
 
   if (currentSrc.includes("maxresdefault.jpg")) {
     img.src = videoId
@@ -92,7 +99,7 @@ export function handleArtworkError(
     img.src = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   } else {
     // Fallback terminal: todas as resoluções falharam (vídeo privado, apagado ou 404)
-    img.style.display = "none";
+    img.src = TRANSPARENT_FALLBACK_PIXEL;
     img.setAttribute("data-artwork-failed", "true");
   }
 }

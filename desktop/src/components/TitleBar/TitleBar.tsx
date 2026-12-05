@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Minus,
@@ -12,17 +12,15 @@ import {
   ChevronRight,
   Search,
 } from "lucide-react";
-import { AuthSession, Playlist, Track, ActiveTab, NowPlayingTab, Album } from "../../types";
+import { Playlist, ActiveTab, NowPlayingTab, Album } from "../../types";
 import { useNetworkStatus } from "../../services/network";
 import { SettingsService } from "../../services/settings";
 
 interface TitleBarProps {
-  auth: AuthSession | null;
   activeTab: ActiveTab;
   selectedPlaylist: Playlist | null;
   selectedAlbum?: Album | null;
   selectedArtist?: { id?: string; name: string } | null;
-  currentTrack: Track | null;
   isNowPlayingOpen: boolean;
   nowPlayingTab: NowPlayingTab;
   showLyrics: boolean;
@@ -55,11 +53,18 @@ export const TitleBar = React.memo(function TitleBar({
   useEffect(() => {
     checkMaximizedState();
 
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
     const handleResize = () => {
-      checkMaximizedState();
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        checkMaximizedState();
+      }, 120);
     };
     window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
+    return () => {
+      window.removeEventListener("resize", handleResize);
+      if (resizeTimer) clearTimeout(resizeTimer);
+    };
   }, []);
 
   async function checkMaximizedState() {
@@ -114,26 +119,84 @@ export const TitleBar = React.memo(function TitleBar({
     }
   }
 
-  const pendingMaxDragRef = React.useRef<{ x: number; y: number } | null>(null);
+  const pendingMaxDragRef = useRef<{ x: number; y: number } | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const isNoDragTarget = (target: EventTarget | null) => {
+    const el = target as HTMLElement | null;
+    return Boolean(
+      el?.closest("button") ||
+      el?.closest("input") ||
+      el?.closest("a") ||
+      el?.closest("select") ||
+      el?.closest("[data-no-drag]")
+    );
+  };
 
   async function handleStartDrag(e: React.MouseEvent) {
     if (e.button === 0) {
       if (e.detail > 1) {
+        dragCleanupRef.current?.();
+        dragCleanupRef.current = null;
         pendingMaxDragRef.current = null;
         return;
       }
-      const target = e.target as HTMLElement;
-      if (
-        target.closest("button") ||
-        target.closest("input") ||
-        target.closest("a") ||
-        target.closest("select") ||
-        target.closest("[data-no-drag]")
-      ) {
+      if (isNoDragTarget(e.target)) {
         return;
       }
       if (isMaximized) {
+        dragCleanupRef.current?.();
         pendingMaxDragRef.current = { x: e.screenX, y: e.screenY };
+
+        const cleanup = () => {
+          window.removeEventListener("mousemove", handleWindowMouseMove);
+          window.removeEventListener("mouseup", handleWindowMouseUp);
+          window.removeEventListener("blur", handleWindowMouseUp);
+          if (dragCleanupRef.current === cleanup) {
+            dragCleanupRef.current = null;
+          }
+        };
+
+        const handleWindowMouseMove = async (ev: MouseEvent) => {
+          if (!pendingMaxDragRef.current) {
+            cleanup();
+            return;
+          }
+          if ((ev.buttons & 1) === 0) {
+            pendingMaxDragRef.current = null;
+            cleanup();
+            return;
+          }
+          const dx = Math.abs(ev.screenX - pendingMaxDragRef.current.x);
+          const dy = Math.abs(ev.screenY - pendingMaxDragRef.current.y);
+          if (dx > 3 || dy > 3) {
+            pendingMaxDragRef.current = null;
+            cleanup();
+            setIsMaximized(false);
+            try {
+              await invoke("start_drag_window");
+            } catch {
+              // ignore fallback fora do Tauri
+            }
+          }
+        };
+
+        const handleWindowMouseUp = () => {
+          pendingMaxDragRef.current = null;
+          cleanup();
+        };
+
+        dragCleanupRef.current = cleanup;
+        window.addEventListener("mousemove", handleWindowMouseMove);
+        window.addEventListener("mouseup", handleWindowMouseUp);
+        window.addEventListener("blur", handleWindowMouseUp);
         return;
       }
       try {
@@ -144,27 +207,9 @@ export const TitleBar = React.memo(function TitleBar({
     }
   }
 
-  async function handleMouseMoveDrag(e: React.MouseEvent) {
-    if (!pendingMaxDragRef.current) return;
-    if ((e.buttons & 1) === 0) {
-      pendingMaxDragRef.current = null;
-      return;
-    }
-    const dx = Math.abs(e.screenX - pendingMaxDragRef.current.x);
-    const dy = Math.abs(e.screenY - pendingMaxDragRef.current.y);
-    if (dx > 3 || dy > 3) {
-      pendingMaxDragRef.current = null;
-      setIsMaximized(false);
-      try {
-        await invoke("start_drag_window");
-      } catch {
-        // ignore fallback fora do Tauri
-      }
-    }
-  }
-
-  function handleMouseUpDrag() {
-    pendingMaxDragRef.current = null;
+  function handleHeaderDoubleClick(e: React.MouseEvent) {
+    if (isNoDragTarget(e.target)) return;
+    handleToggleMaximize();
   }
 
   const isCollectionDetailView =
@@ -196,9 +241,7 @@ export const TitleBar = React.memo(function TitleBar({
   return (
     <header
       onMouseDown={handleStartDrag}
-      onMouseMove={handleMouseMoveDrag}
-      onMouseUp={handleMouseUpDrag}
-      onDoubleClick={handleToggleMaximize}
+      onDoubleClick={handleHeaderDoubleClick}
       className="h-10 border-b border-white/[0.06] bg-[#0b0d13]/85 backdrop-blur-md flex items-center justify-between shrink-0 select-none z-50 cursor-default"
     >
       {/* Esquerda: Logo TetPlayer limpo alinhado à largura da sidebar */}

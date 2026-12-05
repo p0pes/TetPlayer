@@ -52,7 +52,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useState, useEffect, useCallback } from "react";
 import { Track } from "../types";
-import { LocalCacheService } from "./cache";
+import { LocalCacheService, DOWNLOADED_TRACK_IDS_KEY, DOWNLOADED_COLLECTIONS_KEY } from "./cache";
+import { nativeAudioEngine } from "./audioEngine";
 
 export interface DownloadedTrack {
   video_id: string;
@@ -84,7 +85,7 @@ export interface DownloadProgressPayload {
   status: "downloading" | "completed" | "error";
 }
 
-const STORAGE_KEY = "tetplayer_downloaded_track_ids";
+const STORAGE_KEY = DOWNLOADED_TRACK_IDS_KEY;
 const EVENT_NAME = "tetplayer:downloads-updated";
 
 type DownloadsListener = () => void;
@@ -108,8 +109,6 @@ function loadInitialDownloadedIds(): Set<string> {
 let downloadedIds: Set<string> = loadInitialDownloadedIds();
 const activeProgress = new Map<string, number>();
 const activePlaylistBatches = new Map<string, PlaylistDownloadBatch>();
-
-const DOWNLOADED_COLLECTIONS_KEY = "tetplayer_downloaded_collection_ids";
 
 function loadInitialDownloadedCollectionIds(): Set<string> {
   try {
@@ -138,6 +137,8 @@ function saveDownloadedCollectionIds(ids: Set<string>) {
 
 const MAX_CACHED_BLOB_URLS = 4;
 const offlineBlobUrls = new Map<string, string>();
+const inFlightOfflineUrls = new Map<string, Promise<string | null>>();
+const EMPTY_TRACKS: Track[] = [];
 
 function saveDownloadedIds(ids: Set<string>) {
   try {
@@ -160,44 +161,52 @@ function notify() {
 
 // Inicializa escuta de eventos nativos do Tauri para progresso em segundo plano
 let isInitialized = false;
+let initPromise: Promise<void> | null = null;
 
 export const DownloadsService = {
   async init(): Promise<void> {
     if (isInitialized) return;
-    isInitialized = true;
+    if (initPromise) return initPromise;
 
-    try {
-      const serverRecords = await invoke<DownloadedTrack[]>("get_downloaded_tracks");
-      if (Array.isArray(serverRecords)) {
-        downloadedIds = new Set(serverRecords.map((r) => r.video_id));
-        saveDownloadedIds(downloadedIds);
-        notify();
-      }
-    } catch (err) {
-      console.warn("[DownloadsService] Falha ao sincronizar lista de downloads do SQLite:", err);
-    }
-
-    try {
-      await listen<DownloadProgressPayload>("download-progress", (event) => {
-        const payload = event.payload;
-        if (!payload || !payload.video_id) return;
-
-        if (payload.status === "completed" || payload.percent >= 100) {
-          activeProgress.delete(payload.video_id);
-          downloadedIds.add(payload.video_id);
+    initPromise = (async () => {
+      try {
+        const serverRecords = await invoke<DownloadedTrack[]>("get_downloaded_tracks");
+        if (Array.isArray(serverRecords)) {
+          downloadedIds = new Set(serverRecords.map((r) => r.video_id));
           saveDownloadedIds(downloadedIds);
           notify();
-        } else if (payload.status === "downloading") {
-          activeProgress.set(payload.video_id, payload.percent);
-          notify();
-        } else if (payload.status === "error") {
-          activeProgress.delete(payload.video_id);
-          notify();
         }
-      });
-    } catch {
-      // ignore em ambiente fora do Tauri (ex: testes jsdom)
-    }
+      } catch (err) {
+        console.warn("[DownloadsService] Falha ao sincronizar lista de downloads do SQLite:", err);
+      }
+
+      try {
+        await listen<DownloadProgressPayload>("download-progress", (event) => {
+          const payload = event.payload;
+          if (!payload || !payload.video_id) return;
+
+          if (payload.status === "completed") {
+            activeProgress.delete(payload.video_id);
+            downloadedIds.add(payload.video_id);
+            saveDownloadedIds(downloadedIds);
+            notify();
+          } else if (payload.status === "downloading") {
+            activeProgress.set(payload.video_id, Math.min(99, payload.percent));
+            notify();
+          } else if (payload.status === "error") {
+            activeProgress.delete(payload.video_id);
+            notify();
+          }
+        });
+        isInitialized = true;
+      } catch {
+        // ignore em ambiente fora do Tauri (ex: testes jsdom)
+      } finally {
+        initPromise = null;
+      }
+    })();
+
+    return initPromise;
   },
 
   isDownloaded(videoId?: string | null): boolean {
@@ -249,6 +258,9 @@ export const DownloadsService = {
 
   async removeDownload(videoId: string): Promise<boolean> {
     if (!videoId) return false;
+
+    const wasDownloaded = downloadedIds.has(videoId);
+    const prevCollections = new Set(downloadedCollectionIds);
 
     // Revoga blob URL em memória se existir
     const existingBlobUrl = offlineBlobUrls.get(videoId);
@@ -304,6 +316,14 @@ export const DownloadsService = {
       return success;
     } catch (err) {
       console.warn(`[DownloadsService] Erro ao excluir faixa offline ${videoId}:`, err);
+      // Rollback do estado otimista em caso de erro de disco/IPC
+      if (wasDownloaded) {
+        downloadedIds.add(videoId);
+        saveDownloadedIds(downloadedIds);
+      }
+      downloadedCollectionIds = prevCollections;
+      saveDownloadedCollectionIds(downloadedCollectionIds);
+      notify();
       return false;
     }
   },
@@ -334,35 +354,53 @@ export const DownloadsService = {
       return url;
     }
 
-    try {
-      const bytes = await invoke<ArrayBuffer>("read_offline_track", { videoId });
-      if (!bytes || bytes.byteLength === 0) return null;
-
-      // Política de Despejo LRU: Limita o cache em memória a 4 URLs ativas (< 50MB de RAM - Item 117)
-      if (offlineBlobUrls.size >= MAX_CACHED_BLOB_URLS) {
-        const oldestKey = offlineBlobUrls.keys().next().value;
-        if (oldestKey) {
-          const oldestUrl = offlineBlobUrls.get(oldestKey);
-          if (oldestUrl) {
-            try {
-              URL.revokeObjectURL(oldestUrl);
-            } catch {
-              // ignore
-            }
-          }
-          offlineBlobUrls.delete(oldestKey);
-        }
-      }
-
-      const mimeType = detectAudioMimeType(bytes);
-      const blob = new Blob([bytes], { type: mimeType });
-      const objectUrl = URL.createObjectURL(blob);
-      offlineBlobUrls.set(videoId, objectUrl);
-      return objectUrl;
-    } catch (err) {
-      console.warn(`[DownloadsService] Erro ao carregar áudio offline para ${videoId}:`, err);
-      return null;
+    // Deduplicação concorrente: evita vazamento de Blob URL quando duas chamadas ocorrem simultaneamente
+    const existingInFlight = inFlightOfflineUrls.get(videoId);
+    if (existingInFlight) {
+      return existingInFlight;
     }
+
+    const loadPromise = (async (): Promise<string | null> => {
+      try {
+        const bytes = await invoke<ArrayBuffer>("read_offline_track", { videoId });
+        if (!bytes || bytes.byteLength === 0) return null;
+
+        // Política de Despejo LRU: Limita o cache em memória a 4 URLs ativas protegendo a faixa em reprodução
+        const activePlayingId = nativeAudioEngine.getActiveVideoId();
+        while (offlineBlobUrls.size >= MAX_CACHED_BLOB_URLS) {
+          let evicted = false;
+          for (const candidateKey of offlineBlobUrls.keys()) {
+            if (candidateKey === activePlayingId || candidateKey === videoId) continue;
+            const candidateUrl = offlineBlobUrls.get(candidateKey);
+            if (candidateUrl) {
+              try {
+                URL.revokeObjectURL(candidateUrl);
+              } catch {
+                // ignore
+              }
+            }
+            offlineBlobUrls.delete(candidateKey);
+            evicted = true;
+            break;
+          }
+          if (!evicted) break;
+        }
+
+        const mimeType = detectAudioMimeType(bytes);
+        const blob = new Blob([bytes], { type: mimeType });
+        const objectUrl = URL.createObjectURL(blob);
+        offlineBlobUrls.set(videoId, objectUrl);
+        return objectUrl;
+      } catch (err) {
+        console.warn(`[DownloadsService] Erro ao carregar áudio offline para ${videoId}:`, err);
+        return null;
+      } finally {
+        inFlightOfflineUrls.delete(videoId);
+      }
+    })();
+
+    inFlightOfflineUrls.set(videoId, loadPromise);
+    return loadPromise;
   },
 
   revokeOfflineAudioUrl(videoId: string): void {
@@ -511,7 +549,10 @@ export const DownloadsService = {
         await new Promise((r) => setTimeout(r, 50));
       }
     } finally {
-      activePlaylistBatches.delete(playlistId);
+      // Só remove se este batch ainda for o batch ativo (evita apagar um novo batch reiniciado após cancelamento)
+      if (activePlaylistBatches.get(playlistId) === batch) {
+        activePlaylistBatches.delete(playlistId);
+      }
       const allDownloaded = tracks.length > 0 && tracks.every((t) => t?.id && downloadedIds.has(t.id));
       if (allDownloaded) {
         downloadedCollectionIds.add(playlistId);
@@ -638,14 +679,22 @@ export function useTrackDownload(track?: Track | null) {
   };
 }
 
-export function usePlaylistDownload(playlistId?: string | null, tracks: Track[] = []) {
+export function usePlaylistDownload(playlistId?: string | null, tracks: Track[] = EMPTY_TRACKS) {
   const [stats, setStats] = useState(() => DownloadsService.getPlaylistDownloadStats(tracks, playlistId));
   const [isDownloading, setIsDownloading] = useState(() => DownloadsService.isPlaylistDownloading(playlistId));
   const [batchInfo, setBatchInfo] = useState(() => DownloadsService.getPlaylistBatch(playlistId));
 
   useEffect(() => {
     const update = () => {
-      setStats(DownloadsService.getPlaylistDownloadStats(tracks, playlistId));
+      const nextStats = DownloadsService.getPlaylistDownloadStats(tracks, playlistId);
+      setStats((prev) =>
+        prev.total === nextStats.total &&
+        prev.downloaded === nextStats.downloaded &&
+        prev.percent === nextStats.percent &&
+        prev.isAllDownloaded === nextStats.isAllDownloaded
+          ? prev
+          : nextStats
+      );
       setIsDownloading(DownloadsService.isPlaylistDownloading(playlistId));
       setBatchInfo(DownloadsService.getPlaylistBatch(playlistId));
     };

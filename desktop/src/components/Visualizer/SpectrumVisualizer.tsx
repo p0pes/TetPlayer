@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useMemo, memo } from "react";
 import { SettingsService, VisualizerStyle } from "../../services/settings";
 import { usePlaybackProgress } from "../../context/PlayerContext";
-import { getCachedLyrics, parseLrc } from "../../hooks/useLyrics";
+import { getCachedLyrics, parseLrc, subscribeLyricsCache } from "../../hooks/useLyrics";
 import { nativeAudioEngine } from "../../services/audioEngine";
 import { Track, LyricLine } from "../../types";
 
@@ -94,7 +94,18 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
   const trackRef = useRef(track);
   trackRef.current = track;
 
-  // Parse das letras memoizado uma única vez na troca de faixa (evita regex e GC no rAF)
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const isVisibleRef = useRef<boolean>(true);
+  const [lyricsCacheVersion, setLyricsCacheVersion] = useState(0);
+
+  useEffect(() => {
+    if (variant !== "full") return;
+    return subscribeLyricsCache(() => {
+      setLyricsCacheVersion((v) => v + 1);
+    });
+  }, [variant]);
+
+  // Parse das letras memoizado e reativo ao preenchimento assíncrono do cache (evita regex e GC no rAF)
   const parsedLyrics = useMemo<LyricLine[]>(() => {
     if (!track?.id || variant !== "full") return [];
     try {
@@ -106,7 +117,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
       // ignore
     }
     return [];
-  }, [track?.id, variant]);
+  }, [track?.id, variant, lyricsCacheVersion]);
 
   const lyricsRef = useRef<LyricLine[]>(parsedLyrics);
   lyricsRef.current = parsedLyrics;
@@ -123,13 +134,25 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
       return;
     }
 
-    lastFrameTimeRef.current = performance.now();
-    const updateSpectrum = (now: number) => {
-      // Suspende cálculos e renderização quando a janela estiver minimizada (zero CPU)
-      if (typeof document !== "undefined" && document.hidden) {
-        animId = requestAnimationFrame(updateSpectrum);
-        return;
+    const canRun = () =>
+      isVisibleRef.current && (typeof document === "undefined" || !document.hidden);
+
+    const stopLoop = () => {
+      if (animId !== null) {
+        cancelAnimationFrame(animId);
+        animId = null;
       }
+    };
+
+    const startLoop = () => {
+      if (animId !== null || !canRun()) return;
+      lastFrameTimeRef.current = performance.now();
+      animId = requestAnimationFrame(updateSpectrum);
+    };
+
+    const updateSpectrum = (now: number) => {
+      animId = null;
+      if (!canRun()) return;
 
       // Intervalo de ~30ms (~33fps) ideal para fluidez visual e leveza máxima (< 0.1% CPU)
       const elapsed = now - lastFrameTimeRef.current;
@@ -149,12 +172,13 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
               return Math.round(prevH + (target - prevH) * factor);
             })
           );
-          animId = requestAnimationFrame(updateSpectrum);
+          if (canRun()) {
+            animId = requestAnimationFrame(updateSpectrum);
+          }
           return;
         }
 
         // 2. Modelo Rítmico e Acústico de Alta Energia Sincronizado à Música
-        // Relógio contínuo suave: avança continuamente e alinha deriva suavemente sem sobressaltos
         const targetTime = progressRef.current.currentTime;
         if (targetTime === 0 || Math.abs(continuousTimeRef.current - targetTime) > 0.45) {
           continuousTimeRef.current = targetTime;
@@ -200,48 +224,74 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
 
         setHeights((prev) =>
           Array.from({ length: barCount }, (_, i) => {
-            const x = i / (barCount - 1 || 1); // 0.0 a 1.0 através das barras
-
-            // Onda viajante contínua positiva (onda que corre sob a capa sem cancelar barras)
+            const x = i / (barCount - 1 || 1);
             const waveTravel = 0.5 + 0.5 * Math.sin(continuousTime * 4.0 - x * Math.PI * 2.5);
 
             let val = 0.35;
             if (x < 0.25) {
-              // BANDA 1: Graves (0 a 3) - Bumbo potente e baixo pulsante
               const base = 0.32 + 0.15 * (0.5 + 0.5 * Math.sin(continuousTime * 2.2 + x * 2.0));
               val = (base + kickPulse * 0.55 + waveTravel * 0.18) * macroDynamic;
             } else if (x < 0.50) {
-              // BANDA 2: Médios-Graves (4 a 7) - Caixa, percussão e corpo rítmico
               const base = 0.34 + 0.14 * (0.5 + 0.5 * Math.cos(continuousTime * 2.8 + x * 2.5));
               val = (base + snarePulse * 0.52 + kickPulse * 0.25 + waveTravel * 0.18) * macroDynamic;
             } else if (x < 0.75) {
-              // BANDA 3: Médios e Vocais (8 a 11) - Voz do artista, instrumentos melódicos
               const vocalVibrato = 0.5 + 0.5 * Math.sin(continuousTime * 5.0 + x * 3.0);
               const base = 0.35 + 0.15 * vocalVibrato;
               val = (base + vocalActive + snarePulse * 0.22 + waveTravel * 0.18) * macroDynamic;
             } else {
-              // BANDA 4: Agudos e Presença (12 a 15) - Chimbais rápidos, pratos e ar
               const base = 0.30 + 0.12 * (0.5 + 0.5 * Math.sin(continuousTime * 6.0 + x * 4.0));
               val = (base + hihatPulse * 0.52 + waveTravel * 0.16) * macroDynamic;
             }
 
-            // Mapeia para amplitude cheia (18% a 100%)
             const target = Math.max(18, Math.min(100, Math.round(val * 100)));
             const prevH = prev[i] ?? 18;
-            // Ataque rápido para impacto (0.76) e decaimento gradual balístico (0.22)
             const factor = target > prevH ? 0.76 : 0.22;
             return Math.round(prevH + (target - prevH) * factor);
           })
         );
       }
 
-      animId = requestAnimationFrame(updateSpectrum);
+      if (canRun()) {
+        animId = requestAnimationFrame(updateSpectrum);
+      }
     };
 
-    animId = requestAnimationFrame(updateSpectrum);
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", handleVisibilityChange);
+    }
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined" && rootRef.current) {
+      intersectionObserver = new IntersectionObserver((entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const visible = entry.isIntersecting;
+        isVisibleRef.current = visible;
+        if (visible) {
+          startLoop();
+        } else {
+          stopLoop();
+        }
+      });
+      intersectionObserver.observe(rootRef.current);
+    }
+
+    startLoop();
 
     return () => {
-      if (animId) cancelAnimationFrame(animId);
+      stopLoop();
+      intersectionObserver?.disconnect();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", handleVisibilityChange);
+      }
     };
   }, [isPlaying, barCount, variant]);
 
@@ -253,6 +303,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
       const blockCount = 4;
       return (
         <div
+          ref={rootRef}
           className={`flex items-end gap-1 h-3.5 px-0.5 ${className}`}
           aria-hidden="true"
           title={isPlaying ? "Tocando áudio (Blocos Hi-Fi)" : "Pausado"}
@@ -289,6 +340,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
 
     return (
       <div
+        ref={rootRef}
         className={`flex ${isPulse ? "items-center" : "items-end"} gap-1 h-3.5 px-1 ${className}`}
         aria-hidden="true"
         title={isPlaying ? "Tocando áudio" : "Pausado"}
@@ -324,6 +376,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
       const totalBlocks = 5;
       return (
         <div
+          ref={rootRef}
           className={`flex items-center gap-1 h-6 px-2 py-1 rounded-lg bg-black/30 backdrop-blur-sm border border-white/5 ${className}`}
           aria-hidden="true"
         >
@@ -359,6 +412,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
 
     return (
       <div
+        ref={rootRef}
         className={`flex ${isPulse ? "items-center" : "items-end"} gap-1.5 h-6 px-2 py-1 rounded-lg bg-black/30 backdrop-blur-sm border border-white/5 ${className}`}
         aria-hidden="true"
       >
@@ -394,6 +448,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     const totalBlocks = 8;
     return (
       <div
+        ref={rootRef}
         className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
         aria-hidden="true"
       >
@@ -446,10 +501,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     );
   }
 
-  // ESTILO 2: GRADIENTE NEON (Colunas com Aurora vibrante limpa)
+  // ESTILO 2: GRADIENTE NEON (Colunas com Aurora vibrante limpa — 100% GPU via scaleY)
   if (visualizerStyle === "gradient") {
     return (
       <div
+        ref={rootRef}
         className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
         aria-hidden="true"
       >
@@ -471,8 +527,9 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
               >
                 <span
                   style={{
-                    height: `${scaledH}%`,
-                    transition: isPlaying ? "none" : "height 350ms ease-out",
+                    transform: `scaleY(${scaledH / 100})`,
+                    transformOrigin: "bottom",
+                    transition: isPlaying ? "none" : "transform 350ms ease-out",
                     background:
                       "linear-gradient(to top, var(--accent-gradient-from), var(--accent-gradient-via), var(--accent-gradient-to))",
                     boxShadow: isPlaying
@@ -481,7 +538,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
                         : "0 0 10px var(--accent-glow)"
                       : undefined,
                   }}
-                  className="w-full rounded-t-full will-change-transform"
+                  className="w-full h-full rounded-t-full will-change-transform"
                 />
               </div>
             );
@@ -491,10 +548,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     );
   }
 
-  // ESTILO 3: PULSO CENTRAL (Expansão simétrica a partir da linha central)
+  // ESTILO 3: PULSO CENTRAL (Expansão simétrica a partir da linha central — 100% GPU via scaleY)
   if (visualizerStyle === "pulse") {
     return (
       <div
+        ref={rootRef}
         className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
         aria-hidden="true"
       >
@@ -516,8 +574,9 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
               >
                 <span
                   style={{
-                    height: `${scaledH}%`,
-                    transition: isPlaying ? "none" : "height 350ms ease-out",
+                    transform: `scaleY(${scaledH / 100})`,
+                    transformOrigin: "center",
+                    transition: isPlaying ? "none" : "transform 350ms ease-out",
                     background:
                       "linear-gradient(to bottom, var(--accent-gradient-to), var(--accent-gradient-from), var(--accent-gradient-to))",
                     boxShadow: isPlaying
@@ -526,7 +585,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
                         : "0 0 10px var(--accent-glow)"
                       : undefined,
                   }}
-                  className="w-full rounded-full will-change-transform"
+                  className="w-full h-full rounded-full will-change-transform"
                 />
               </div>
             );
@@ -539,6 +598,7 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
   // ESTILO 4 (PADRÃO): BARRAS DE ESTÚDIO (Clássico vertical com reflexo de console e neon)
   return (
     <div
+      ref={rootRef}
       className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
       aria-hidden="true"
     >

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef } from "react";
 import {
   Music,
   Shuffle,
@@ -53,14 +53,24 @@ export const PlayerBar = memo(function PlayerBar() {
 
   const { isLiked, toggleLike } = useLikedTrack(currentTrack);
   const isDrawerOpen = isNowPlayingOpen || showLyrics;
+  const volumeWheelRef = useRef<HTMLDivElement | null>(null);
+  const volumeStateRef = useRef({ volume, isMuted, setVolume });
+  volumeStateRef.current = { volume, isMuted, setVolume };
 
-  const handleVolumeWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    const step = e.deltaY < 0 ? 0.05 : -0.05;
-    const baseVol = isMuted ? 0 : volume;
-    const nextVol = Math.min(1, Math.max(0, Number((baseVol + step).toFixed(2))));
-    setVolume(nextVol);
-  };
+  useEffect(() => {
+    const el = volumeWheelRef.current;
+    if (!el) return;
+    const handleNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { volume: curVol, isMuted: curMuted, setVolume: applyVolume } = volumeStateRef.current;
+      const step = e.deltaY < 0 ? 0.05 : -0.05;
+      const baseVol = curMuted ? 0 : curVol;
+      const nextVol = Math.min(1, Math.max(0, Number((baseVol + step).toFixed(2))));
+      applyVolume(nextVol);
+    };
+    el.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => el.removeEventListener("wheel", handleNativeWheel);
+  }, []);
 
   return (
     <footer className="h-20 shrink-0 border-t border-white/[0.06] bg-[#0b0d14]/92 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-6 z-40">
@@ -322,9 +332,9 @@ export const PlayerBar = memo(function PlayerBar() {
           )}
         </button>
 
-        {/* Volume (Com suporte a Scroll do Mouse em 0 Cliques) */}
+        {/* Volume (Com suporte a Scroll do Mouse em 0 Cliques via passive: false) */}
         <div
-          onWheel={handleVolumeWheel}
+          ref={volumeWheelRef}
           title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}% (Role o mouse para ajustar)`}
           className="flex items-center gap-1 sm:gap-1.5 shrink-0 py-1"
         >

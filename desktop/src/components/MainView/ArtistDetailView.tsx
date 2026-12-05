@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   ArrowLeft,
   Mic2,
@@ -180,8 +180,10 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
         <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#161824] border border-white/5 shrink-0 flex items-center justify-center">
           {track.artwork_url ? (
             <img
-              src={upgradeArtworkQuality(track.artwork_url, track.id)}
+              src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
               alt={track.title}
+              loading="lazy"
+              decoding="async"
               referrerPolicy="no-referrer"
               onError={(e) => handleArtworkError(e, track.id)}
               className="w-full h-full object-cover"
@@ -343,6 +345,13 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
 
   const filterInputRef = useRef<HTMLInputElement>(null);
   const sortRef = useRef<HTMLDivElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const displayName = artistDetail?.name || artistName;
   const effectiveId = artistDetail?.id || artistId || "";
@@ -486,11 +495,24 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
     const url = effectiveId.startsWith("UC")
       ? `https://music.youtube.com/channel/${effectiveId}`
       : `https://music.youtube.com/search?q=${encodeURIComponent(displayName)}`;
-    navigator.clipboard?.writeText(url).then(() => {
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2200);
-    });
+    navigator.clipboard
+      ?.writeText(url)
+      .then(() => {
+        setIsCopied(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setIsCopied(false), 2200);
+      })
+      .catch(() => {
+        // Clipboard pode falhar sem foco
+      });
   };
+
+  const handleSelectAlbumCard = useCallback(
+    (a: Album) => {
+      onSelectAlbum?.(a);
+    },
+    [onSelectAlbum]
+  );
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -777,7 +799,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                 displayedTracks={displayedTracks}
                 displayName={displayName}
                 isCurrent={currentTrack?.id === track.id}
-                isPlaying={isPlaying}
+                isPlaying={currentTrack?.id === track.id && isPlaying}
                 isLoadingThis={loadingTrackId === track.id}
                 onPlayTrack={onPlayTrack}
                 onTogglePlayPause={onTogglePlayPause}
@@ -799,7 +821,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
               <AlbumCard
                 key={albumItem.id}
                 album={albumItem}
-                onSelect={(a) => onSelectAlbum && onSelectAlbum(a)}
+                onSelect={handleSelectAlbumCard}
                 onPlay={onPlayAlbumQuick}
                 isPinned={pinnedSet.has(albumItem.id)}
                 onTogglePin={onTogglePinAlbum}

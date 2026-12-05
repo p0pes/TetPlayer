@@ -24,8 +24,15 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
   }, []);
 
   const cardRef = useRef<HTMLDivElement>(null);
-  const [tilt, setTilt] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const cardRectRef = useRef<DOMRect | null>(null);
+  const tiltRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isHovered, setIsHovered] = useState(false);
+
+  const getCardTransform = (x: number, y: number, hovered: boolean) => {
+    if (!isMotionEnabled) return "none";
+    const scale = hovered ? "1.025" : isPlaying ? "1.01" : "1";
+    return `perspective(1000px) rotateX(${x}deg) rotateY(${y}deg) scale3d(${scale}, ${scale}, 1)`;
+  };
 
   function toggleMotionMode(e: React.MouseEvent) {
     e.preventDefault();
@@ -37,7 +44,10 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
 
   function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
     if (!isMotionEnabled || !cardRef.current) return;
-    const rect = cardRef.current.getBoundingClientRect();
+    const rect = cardRectRef.current ?? cardRef.current.getBoundingClientRect();
+    cardRectRef.current = rect;
+    if (rect.width === 0 || rect.height === 0) return;
+
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const centerX = rect.width / 2;
@@ -47,19 +57,24 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
     const normX = (x - centerX) / centerX;
     const normY = (y - centerY) / centerY;
 
-    // Inclinação sutil e elegante (máx 5.2 graus para suavidade)
-    setTilt({
-      x: -normY * 5.2,
-      y: normX * 5.2,
-    });
+    // Inclinação sutil e elegante (máx 5.2 graus) via DOM direto (zero re-render React por pixel)
+    const rx = -normY * 5.2;
+    const ry = normX * 5.2;
+    tiltRef.current = { x: rx, y: ry };
+    cardRef.current.style.transform = getCardTransform(rx, ry, true);
   }
 
   function handleMouseLeave() {
+    cardRectRef.current = null;
+    tiltRef.current = { x: 0, y: 0 };
     setIsHovered(false);
-    setTilt({ x: 0, y: 0 });
+    if (cardRef.current) {
+      cardRef.current.style.transform = getCardTransform(0, 0, false);
+    }
   }
 
   function handleMouseEnter() {
+    cardRectRef.current = cardRef.current?.getBoundingClientRect() ?? null;
     setIsHovered(true);
   }
 
@@ -94,11 +109,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
         onMouseLeave={handleMouseLeave}
         style={{
           perspective: "1000px",
-          transform: isMotionEnabled
-            ? `perspective(1000px) rotateX(${tilt.x}deg) rotateY(${tilt.y}deg) scale3d(${
-                isHovered ? "1.025" : isPlaying ? "1.01" : "1"
-              }, ${isHovered ? "1.025" : isPlaying ? "1.01" : "1"}, 1)`
-            : "none",
+          transform: getCardTransform(tiltRef.current.x, tiltRef.current.y, isHovered),
           transition: isHovered
             ? "transform 0.22s cubic-bezier(0.2, 0.9, 0.3, 1)"
             : "transform 1.4s cubic-bezier(0.16, 1, 0.3, 1)",

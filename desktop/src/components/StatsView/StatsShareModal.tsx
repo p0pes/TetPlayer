@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Download, Copy, Check, X, Loader2, Share2 } from "lucide-react";
 import { PlaybackStats } from "../../types";
 import { SettingsService, THEME_PALETTES } from "../../services/settings";
@@ -22,6 +22,28 @@ export function StatsShareModal({
   const [isGenerating, setIsGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
+  const objectUrlRef = useRef<string | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
+  const downloadTimerRef = useRef<number | null>(null);
+
+  const revokeCurrentObjectUrl = () => {
+    if (objectUrlRef.current) {
+      try {
+        URL.revokeObjectURL(objectUrlRef.current);
+      } catch {
+        // ignore
+      }
+      objectUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokeCurrentObjectUrl();
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      if (downloadTimerRef.current !== null) window.clearTimeout(downloadTimerRef.current);
+    };
+  }, []);
 
   const timeframeLabel =
     timeframe === 7
@@ -42,14 +64,22 @@ export function StatsShareModal({
 
   useEffect(() => {
     if (!isOpen) {
+      revokeCurrentObjectUrl();
       setImageBlob(null);
       setImageUrl(null);
+      setIsGenerating(false);
       setCopied(false);
       setDownloaded(false);
       return;
     }
 
-    generateCard();
+    let cancelled = false;
+    generateCard(() => cancelled);
+
+    return () => {
+      cancelled = true;
+      revokeCurrentObjectUrl();
+    };
   }, [isOpen, stats, timeframe]);
 
   // Fechar com a tecla Escape
@@ -62,7 +92,7 @@ export function StatsShareModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
-  async function generateCard() {
+  async function generateCard(isCancelled: () => boolean) {
     setIsGenerating(true);
     try {
       const activeThemeKey = SettingsService.getSetting("accentTheme") || "ruby";
@@ -74,7 +104,10 @@ export function StatsShareModal({
       canvas.width = width;
       canvas.height = height;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) {
+        if (!isCancelled()) setIsGenerating(false);
+        return;
+      }
 
       // 1. Fundo escuro Obsidian
       ctx.fillStyle = "#0b0c10";
@@ -253,18 +286,21 @@ export function StatsShareModal({
         ctx.fillText(`${t.play_count}x`, colX2 + colW - 85, rowY + 31);
       });
 
-      // Converte para Blob PNG
+      // Converte para Blob PNG com controle de cancelamento e revogação do ObjectURL anterior
       canvas.toBlob((blob) => {
+        if (isCancelled()) return;
         if (blob) {
-          setImageBlob(blob);
+          revokeCurrentObjectUrl();
           const url = URL.createObjectURL(blob);
+          objectUrlRef.current = url;
+          setImageBlob(blob);
           setImageUrl(url);
         }
         setIsGenerating(false);
       }, "image/png");
     } catch (err) {
       console.error("Falha ao gerar cartão de estatísticas:", err);
-      setIsGenerating(false);
+      if (!isCancelled()) setIsGenerating(false);
     }
   }
 
@@ -277,7 +313,8 @@ export function StatsShareModal({
         }),
       ]);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = window.setTimeout(() => setCopied(false), 2500);
     } catch (err) {
       console.warn("Falha ao copiar imagem para clipboard nativo:", err);
     }
@@ -292,7 +329,8 @@ export function StatsShareModal({
     a.click();
     document.body.removeChild(a);
     setDownloaded(true);
-    setTimeout(() => setDownloaded(false), 2500);
+    if (downloadTimerRef.current !== null) window.clearTimeout(downloadTimerRef.current);
+    downloadTimerRef.current = window.setTimeout(() => setDownloaded(false), 2500);
   }
 
   if (!isOpen) return null;

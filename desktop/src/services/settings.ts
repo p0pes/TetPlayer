@@ -187,12 +187,17 @@ const SETTINGS_EVENT = "tetplayer:settings-changed";
 type SettingsListener = (settings: AppSettings, keyChanged?: keyof AppSettings) => void;
 const listeners = new Set<SettingsListener>();
 let activeChameleonTokens: ThemeColorTokens | null = null;
+let cachedRawSettings: string | null | undefined = undefined;
+let cachedSettingsObj: AppSettings | null = null;
 
 
 export const SettingsService = {
   getSettings(): AppSettings {
     try {
       const saved = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (saved !== null && cachedSettingsObj !== null && saved === cachedRawSettings) {
+        return cachedSettingsObj;
+      }
       if (!saved) {
         // Fallbacks para chaves antigas caso já existam no localStorage
         const legacyCrossfade = localStorage.getItem("tetplayer_crossfade");
@@ -200,17 +205,22 @@ export const SettingsService = {
         const crossfade = legacyCrossfade !== null ? parseInt(legacyCrossfade, 10) : DEFAULT_SETTINGS.crossfadeSeconds;
         const motion = legacyMotion !== null ? legacyMotion === "true" : DEFAULT_SETTINGS.motionCoverEnabled;
 
-        return {
+        cachedRawSettings = null;
+        cachedSettingsObj = {
           ...DEFAULT_SETTINGS,
           crossfadeSeconds: !isNaN(crossfade) ? crossfade : DEFAULT_SETTINGS.crossfadeSeconds,
           motionCoverEnabled: motion,
         };
+        return cachedSettingsObj;
       }
       const parsed = JSON.parse(saved);
       if (parsed.visualizerStyle === "wave") {
         parsed.visualizerStyle = "blocks";
       }
-      return { ...DEFAULT_SETTINGS, ...parsed };
+      cachedRawSettings = saved;
+      const merged: AppSettings = { ...DEFAULT_SETTINGS, ...parsed };
+      cachedSettingsObj = merged;
+      return merged;
     } catch {
       return { ...DEFAULT_SETTINGS };
     }
@@ -223,9 +233,12 @@ export const SettingsService = {
   updateSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
     const current = this.getSettings();
     const updated = { ...current, [key]: value };
+    const serialized = JSON.stringify(updated);
+    cachedRawSettings = serialized;
+    cachedSettingsObj = updated;
 
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
 
       // Sincroniza com chaves específicas legadas para máxima compatibilidade
       if (key === "crossfadeSeconds") {
@@ -250,17 +263,31 @@ export const SettingsService = {
   },
 
   resetSettings(): AppSettings {
+    const resetCopy = { ...DEFAULT_SETTINGS };
+    const serialized = JSON.stringify(resetCopy);
+    cachedRawSettings = serialized;
+    cachedSettingsObj = resetCopy;
+
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS));
+      localStorage.setItem(SETTINGS_STORAGE_KEY, serialized);
       localStorage.setItem("tetplayer_crossfade", String(DEFAULT_SETTINGS.crossfadeSeconds));
       localStorage.setItem("tetplayer_motion_cover_enabled", String(DEFAULT_SETTINGS.motionCoverEnabled));
     } catch {
       // ignore
     }
 
-    this.applySettingsToDOM(DEFAULT_SETTINGS);
-    listeners.forEach((fn) => fn(DEFAULT_SETTINGS));
-    return DEFAULT_SETTINGS;
+    this.applySettingsToDOM(resetCopy);
+    listeners.forEach((fn) => fn(resetCopy));
+
+    try {
+      window.dispatchEvent(
+        new CustomEvent(SETTINGS_EVENT, { detail: { settings: resetCopy } })
+      );
+    } catch {
+      // ignore
+    }
+
+    return resetCopy;
   },
 
   applySettingsToDOM(settings: AppSettings): void {

@@ -155,7 +155,13 @@ export function useAuroraColor(currentTrack: Track | null) {
       console.warn("Web Worker de amostragem de cores indisponível:", err);
     }
 
+    const handleCacheCleared = () => {
+      paletteCacheRef.current = {};
+    };
+    window.addEventListener("tetplayer:cache-cleared", handleCacheCleared);
+
     return () => {
+      window.removeEventListener("tetplayer:cache-cleared", handleCacheCleared);
       workerRef.current?.terminate();
       workerRef.current = null;
     };
@@ -238,5 +244,10 @@ export function useAuroraColor(currentTrack: Track | null) {
     };
 
     img.src = imgUrl;
+
+    return () => {
+      img.onload = null;
+      img.onerror = null;
+    };
   }, [currentTrack?.id]);
 }

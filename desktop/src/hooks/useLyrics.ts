@@ -6,6 +6,24 @@ import { SettingsService } from "../services/settings";
 
 export const MAX_LYRICS_CACHE_ENTRIES = 80;
 const globalLyricsCache = new Map<string, LyricsData>();
+const lyricsCacheListeners = new Set<() => void>();
+
+function notifyLyricsCacheListeners(): void {
+  lyricsCacheListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore
+    }
+  });
+}
+
+export function subscribeLyricsCache(listener: () => void): () => void {
+  lyricsCacheListeners.add(listener);
+  return () => {
+    lyricsCacheListeners.delete(listener);
+  };
+}
 
 export function getCachedLyrics(trackId: string): LyricsData | undefined {
   const item = globalLyricsCache.get(trackId);
@@ -28,10 +46,12 @@ export function setCachedLyrics(trackId: string, data: LyricsData): void {
     }
   }
   globalLyricsCache.set(trackId, data);
+  notifyLyricsCacheListeners();
 }
 
 export function clearLyricsCache(): void {
   globalLyricsCache.clear();
+  notifyLyricsCacheListeners();
 }
 
 /**
@@ -163,6 +183,7 @@ export function useLyrics({
       setLyricsData(null);
       setParsedLyrics([]);
       setLyricsError(null);
+      setIsLoadingLyrics(false);
       return;
     }
 
@@ -176,6 +197,7 @@ export function useLyrics({
         setParsedLyrics([]);
       }
       setLyricsError(null);
+      setIsLoadingLyrics(false);
       return;
     }
 
@@ -231,9 +253,7 @@ export function useLyrics({
       }
     }
 
-    if (activeIdx !== activeLyricIndex) {
-      setActiveLyricIndex(activeIdx);
-    }
+    setActiveLyricIndex((prev) => (prev === activeIdx ? prev : activeIdx));
   }, [currentTime, parsedLyrics]);
 
   const [isFastScrolling, setIsFastScrolling] = useState(false);
@@ -241,6 +261,7 @@ export function useLyrics({
   const seekDebounceTimerRef = useRef<number | null>(null);
   const isProgrammaticScrollRef = useRef(false);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const suppressNextAutoScrollRef = useRef(false);
 
   // Motor de Interpolação Cinética Baseada em Física (Item 3.3)
   const scrollToTargetKinetic = useCallback((targetScroll: number, isDirectSeek: boolean) => {
@@ -324,6 +345,12 @@ export function useLyrics({
   useEffect(() => {
     const isLyricsActive = (isNowPlayingOpen && nowPlayingTab === "lyrics") || showLyrics;
     if (!isLyricsActive || activeLyricIndex === -1 || userScrollingLyricsRef.current) return;
+
+    if (suppressNextAutoScrollRef.current) {
+      suppressNextAutoScrollRef.current = false;
+      lastActiveIndexRef.current = activeLyricIndex;
+      return;
+    }
 
     const prevIndex = lastActiveIndexRef.current;
     lastActiveIndexRef.current = activeLyricIndex;
@@ -410,6 +437,8 @@ export function useLyrics({
         ? lineIndex
         : parsedLyrics.findIndex((l) => l.time === time);
     if (targetIdx !== -1) {
+      suppressNextAutoScrollRef.current = true;
+      lastActiveIndexRef.current = targetIdx;
       setActiveLyricIndex(targetIdx);
       if (lyricsContainerRef.current) {
         const container = lyricsContainerRef.current;

@@ -42,6 +42,17 @@ export function MiniPlayer() {
   const [isDrawerExpanded, setIsDrawerExpanded] = useState(false);
   const [isDrawerOpenVisual, setIsDrawerOpenVisual] = useState(false);
   const [isDrawerFastOut, setIsDrawerFastOut] = useState(false);
+  const [isNarrowWindow, setIsNarrowWindow] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth < 150 : false
+  );
+
+  useEffect(() => {
+    const handleResize = () => {
+      setIsNarrowWindow(window.innerWidth < 150);
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   // V1 Volume: popover horizontal ao clicar + badge ao usar scroll sobre o ícone
   const [isVolumeOpen, setIsVolumeOpen] = useState(false);
@@ -240,6 +251,7 @@ export function MiniPlayer() {
   }, [isDocked, isDrawerExpanded]);
 
   useEffect(() => {
+    let cancelled = false;
     let unlistenDocked: (() => void) | undefined;
     let unlistenAutoCollapse: (() => void) | undefined;
     let unlistenTabHover: (() => void) | undefined;
@@ -255,7 +267,8 @@ export function MiniPlayer() {
       }
     })
       .then((fn) => {
-        unlistenDocked = fn;
+        if (cancelled) fn();
+        else unlistenDocked = fn;
       })
       .catch(console.error);
 
@@ -270,7 +283,8 @@ export function MiniPlayer() {
       }
     })
       .then((fn) => {
-        unlistenAutoCollapse = fn;
+        if (cancelled) fn();
+        else unlistenAutoCollapse = fn;
       })
       .catch(console.error);
 
@@ -278,7 +292,8 @@ export function MiniPlayer() {
       handleTabMouseEnter();
     })
       .then((fn) => {
-        unlistenTabHover = fn;
+        if (cancelled) fn();
+        else unlistenTabHover = fn;
       })
       .catch(console.error);
 
@@ -286,11 +301,19 @@ export function MiniPlayer() {
       handleTabMouseLeave();
     })
       .then((fn) => {
-        unlistenTabLeave = fn;
+        if (cancelled) fn();
+        else unlistenTabLeave = fn;
       })
       .catch(console.error);
 
     const handleGlobalPointerUp = () => {
+      if (isDraggingVolumeRef.current) {
+        isDraggingVolumeRef.current = false;
+        if (volumeLeftWhileDraggingRef.current) {
+          volumeLeftWhileDraggingRef.current = false;
+          setIsVolumeOpen(false);
+        }
+      }
       if (isPointerDownInsideRef.current) {
         isPointerDownInsideRef.current = false;
         if (pendingCloseAfterPointerUpRef.current) {
@@ -301,6 +324,8 @@ export function MiniPlayer() {
     };
 
     const handleWindowBlur = () => {
+      isDraggingVolumeRef.current = false;
+      volumeLeftWhileDraggingRef.current = false;
       isPointerDownInsideRef.current = false;
       pendingCloseAfterPointerUpRef.current = false;
       if (
@@ -318,6 +343,7 @@ export function MiniPlayer() {
     window.addEventListener("blur", handleWindowBlur);
 
     return () => {
+      cancelled = true;
       if (unlistenDocked) unlistenDocked();
       if (unlistenAutoCollapse) unlistenAutoCollapse();
       if (unlistenTabHover) unlistenTabHover();
@@ -452,8 +478,9 @@ export function MiniPlayer() {
 
   async function handleUndock() {
     clearAllDrawerTimers();
+    const currentSide = isDockedRef.current;
+    const wasExpanded = isDrawerExpandedRef.current;
     try {
-      const currentSide = isDockedRef.current;
       isDockedRef.current = null;
       isDrawerExpandedRef.current = false;
       setIsDocked(null);
@@ -462,6 +489,12 @@ export function MiniPlayer() {
       await invoke("undock_mini_player", { side: currentSide });
     } catch (err) {
       console.error("Erro ao desencaixar mini player:", err);
+      // Rollback para o estado ancorado caso o IPC falhe
+      isDockedRef.current = currentSide;
+      isDrawerExpandedRef.current = wasExpanded;
+      setIsDocked(currentSide);
+      setIsDrawerExpanded(wasExpanded);
+      setIsDrawerOpenVisual(wasExpanded);
     }
   }
 
@@ -536,7 +569,7 @@ export function MiniPlayer() {
   // Visualização Recolhida da Gaveta Auto-Slide (Alça minimalista simétrica na borda da tela)
   const isCompactMode = Boolean(
     (isDocked && !isDrawerExpanded) ||
-    (!isDrawerExpanded && typeof window !== "undefined" && window.innerWidth < 150)
+    (!isDrawerExpanded && isNarrowWindow)
   );
   const activeDockSide = isDocked || "right";
 
@@ -929,15 +962,17 @@ const MiniPlayerScrubber = React.memo(function MiniPlayerScrubber({
 }: MiniPlayerScrubberProps) {
   const { currentTime, duration } = usePlaybackProgress();
   const isSeekingRef = useRef(false);
+  const hasDraggedRef = useRef(false);
+  const dragProgressRef = useRef(0);
+  const [dragProgress, setDragProgress] = useState<number | null>(null);
   const safeDuration = duration > 0 ? duration : 0;
-  const progress = safeDuration > 0 ? Math.min(1, Math.max(0, currentTime / safeDuration)) : 0;
+  const liveProgress = safeDuration > 0 ? Math.min(1, Math.max(0, currentTime / safeDuration)) : 0;
+  const progress = dragProgress !== null ? dragProgress : liveProgress;
 
-  const seekFromClientX = (el: HTMLDivElement, clientX: number) => {
-    if (disabled || safeDuration <= 0) return;
+  const computeRatioFromClientX = (el: HTMLDivElement, clientX: number): number => {
     const rect = el.getBoundingClientRect();
     const width = rect.width || 1;
-    const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / width));
-    onSeek(ratio * safeDuration);
+    return Math.min(1, Math.max(0, (clientX - rect.left) / width));
   };
 
   return (
@@ -948,22 +983,29 @@ const MiniPlayerScrubber = React.memo(function MiniPlayerScrubber({
       aria-label="Linha do tempo"
       aria-valuemin={0}
       aria-valuemax={safeDuration || 100}
-      aria-valuenow={currentTime}
+      aria-valuenow={dragProgress !== null ? dragProgress * safeDuration : currentTime}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (disabled || e.button !== 0) return;
+        if (disabled || safeDuration <= 0 || e.button !== 0) return;
         isSeekingRef.current = true;
+        hasDraggedRef.current = false;
         try {
           e.currentTarget.setPointerCapture(e.pointerId);
         } catch {
           // ignore
         }
-        seekFromClientX(e.currentTarget, e.clientX);
+        const ratio = computeRatioFromClientX(e.currentTarget, e.clientX);
+        dragProgressRef.current = ratio;
+        setDragProgress(ratio);
+        onSeek(ratio * safeDuration);
       }}
       onPointerMove={(e) => {
-        if (!isSeekingRef.current) return;
-        seekFromClientX(e.currentTarget, e.clientX);
+        if (!isSeekingRef.current || disabled || safeDuration <= 0) return;
+        hasDraggedRef.current = true;
+        const ratio = computeRatioFromClientX(e.currentTarget, e.clientX);
+        dragProgressRef.current = ratio;
+        setDragProgress(ratio);
       }}
       onKeyDown={(e) => {
         if (disabled || safeDuration <= 0) return;
@@ -985,14 +1027,22 @@ const MiniPlayerScrubber = React.memo(function MiniPlayerScrubber({
       onPointerUp={(e) => {
         if (!isSeekingRef.current) return;
         isSeekingRef.current = false;
+        const shouldCommit = hasDraggedRef.current;
+        hasDraggedRef.current = false;
+        setDragProgress(null);
         try {
           e.currentTarget.releasePointerCapture(e.pointerId);
         } catch {
           // ignore
         }
+        if (shouldCommit && safeDuration > 0) {
+          onSeek(dragProgressRef.current * safeDuration);
+        }
       }}
       onPointerCancel={(e) => {
         isSeekingRef.current = false;
+        hasDraggedRef.current = false;
+        setDragProgress(null);
         try {
           e.currentTarget.releasePointerCapture(e.pointerId);
         } catch {

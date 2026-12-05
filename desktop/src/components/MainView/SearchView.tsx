@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Search, Loader2, Music, X, SearchX, Disc3, LayoutGrid } from "lucide-react";
 import { Track, Album } from "../../types";
 import { VirtualizedTrackList } from "./VirtualizedTrackList";
@@ -46,11 +46,39 @@ export const SearchView = React.memo(function SearchView({
   hasSearched = false,
 }: SearchViewProps) {
   const [filterSection, setFilterSection] = useState<SearchFilterSection>("all");
+  const [lastSubmittedQuery, setLastSubmittedQuery] = useState(searchQuery);
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+
+  const pinnedSet = useMemo(() => new Set(pinnedAlbumIds), [pinnedAlbumIds]);
+
+  const handleSelectAlbumCard = useCallback(
+    (al: Album) => {
+      onSelectAlbum?.(al);
+    },
+    [onSelectAlbum]
+  );
+
+  const handlePlayAlbumCard = useCallback(
+    (al: Album, e: React.MouseEvent) => {
+      onPlayAlbumQuick?.(al, e);
+    },
+    [onPlayAlbumQuick]
+  );
+
+  const handleFormSubmit = useCallback(
+    (e?: React.FormEvent) => {
+      setLastSubmittedQuery(searchQueryRef.current);
+      onSearch(e);
+    },
+    [onSearch]
+  );
 
   // Reseta filtro ativo ao iniciar nova busca ou quando a aba filtrada ficar sem resultados tendo resultados em outra categoria
   useEffect(() => {
     if (isSearching) {
       setFilterSection("all");
+      setLastSubmittedQuery(searchQueryRef.current);
     }
   }, [isSearching]);
 
@@ -67,7 +95,7 @@ export const SearchView = React.memo(function SearchView({
   return (
     <div className="space-y-6">
       {/* Campo de Busca */}
-      <form onSubmit={onSearch} className="flex gap-2 max-w-2xl">
+      <form onSubmit={handleFormSubmit} className="flex gap-2 max-w-2xl">
         <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5e6479]" />
           <input
@@ -163,7 +191,7 @@ export const SearchView = React.memo(function SearchView({
             <div className="h-48 flex flex-col items-center justify-center gap-2.5 text-[#71778c] border border-dashed border-[#232838] rounded-xl p-6 text-center animate-in fade-in duration-150">
               <SearchX className="w-8 h-8 text-[#5e6479]" />
               <p className="text-sm font-semibold text-white">
-                Nenhum resultado encontrado para &ldquo;{searchQuery}&rdquo;
+                Nenhum resultado encontrado para &ldquo;{lastSubmittedQuery || searchQuery}&rdquo;
               </p>
               <p className="text-xs text-[#8c91a4] max-w-sm">
                 Verifique se o nome está correto ou tente buscar por termos mais genéricos, outros artistas ou álbuns.
@@ -201,9 +229,9 @@ export const SearchView = React.memo(function SearchView({
                     <AlbumCard
                       key={album.id}
                       album={album}
-                      onSelect={(al) => onSelectAlbum?.(al)}
-                      onPlay={(al, e) => onPlayAlbumQuick?.(al, e)}
-                      isPinned={pinnedAlbumIds.includes(album.id)}
+                      onSelect={handleSelectAlbumCard}
+                      onPlay={handlePlayAlbumCard}
+                      isPinned={pinnedSet.has(album.id)}
                       onTogglePin={onTogglePinAlbum}
                       density="compact"
                     />

@@ -18,6 +18,7 @@ export type QueueAction =
         queue: Track[];
         index: number;
         preserveExistingCount?: number;
+        preservedOriginalQueue?: Track[];
       };
     }
   | { type: "PLAY_FROM_QUEUE"; payload: { index: number } }
@@ -104,7 +105,10 @@ export function createInitialQueueState(): QueueState {
         return {
           currentTrack: session.currentTrack,
           activeQueue: session.activeQueue,
-          originalQueue: session.originalQueue || session.activeQueue,
+          originalQueue:
+            Array.isArray(session.originalQueue) && session.originalQueue.length > 0
+              ? session.originalQueue
+              : session.activeQueue,
           currentQueueIndex:
             session.currentQueueIndex >= 0 &&
             session.currentQueueIndex < session.activeQueue.length
@@ -137,8 +141,8 @@ export function createInitialQueueState(): QueueState {
 export function playerReducer(state: QueueState, action: QueueAction): QueueState {
   switch (action.type) {
     case "PLAY_TRACK_WITH_QUEUE": {
-      const { track, queue, index, preserveExistingCount = 0 } = action.payload;
-      const originalQueue = [...queue];
+      const { track, queue, index, preserveExistingCount = 0, preservedOriginalQueue } = action.payload;
+      const originalQueue = preservedOriginalQueue ? [...preservedOriginalQueue] : [...queue];
 
       if (state.isShuffle) {
         const resolvedIndex =
@@ -257,13 +261,28 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
         return state;
       }
       const newActiveQueue = state.activeQueue.slice(0, state.currentQueueIndex + 1);
-      const currentTrackId = state.currentTrack?.id;
-      let newOriginalQueue = state.originalQueue;
-      if (currentTrackId) {
-        const origIdx = state.originalQueue.findIndex((t) => t.id === currentTrackId);
-        if (origIdx !== -1) {
-          newOriginalQueue = state.originalQueue.slice(0, origIdx + 1);
+      const removedUpcoming = state.activeQueue.slice(state.currentQueueIndex + 1);
+
+      let newOriginalQueue: Track[];
+      if (removedUpcoming.length === 0) {
+        newOriginalQueue = state.originalQueue;
+      } else {
+        // Remove exatamente as ocorrências das faixas descartadas da fila ativa (seguro com shuffle ativo)
+        const removedCounts = new Map<string, number>();
+        for (const t of removedUpcoming) {
+          removedCounts.set(t.id, (removedCounts.get(t.id) ?? 0) + 1);
         }
+        newOriginalQueue = [];
+        for (let i = state.originalQueue.length - 1; i >= 0; i--) {
+          const item = state.originalQueue[i];
+          const remainingToRemove = removedCounts.get(item.id) ?? 0;
+          if (remainingToRemove > 0) {
+            removedCounts.set(item.id, remainingToRemove - 1);
+          } else {
+            newOriginalQueue.push(item);
+          }
+        }
+        newOriginalQueue.reverse();
       }
 
       return {
@@ -275,11 +294,6 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
 
     case "TOGGLE_SHUFFLE": {
       const nextShuffle = !state.isShuffle;
-      try {
-        localStorage.setItem("tetplayer_shuffle", String(nextShuffle));
-      } catch {
-        // ignore
-      }
 
       if (nextShuffle) {
         const originalQueue =
@@ -314,11 +328,13 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
         const newIdx = currId
           ? state.originalQueue.findIndex((t) => t.id === currId)
           : -1;
+        const resolvedIdx = newIdx !== -1 ? newIdx : 0;
         return {
           ...state,
           isShuffle: false,
           activeQueue: [...state.originalQueue],
-          currentQueueIndex: newIdx !== -1 ? newIdx : 0,
+          currentQueueIndex: resolvedIdx,
+          currentTrack: state.originalQueue[resolvedIdx] ?? null,
         };
       }
 
@@ -341,12 +357,6 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
           ? "one"
           : "off";
 
-      try {
-        localStorage.setItem("tetplayer_repeat", nextMode);
-      } catch {
-        // ignore
-      }
-
       return {
         ...state,
         repeatMode: nextMode,
@@ -354,11 +364,6 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
     }
 
     case "SET_REPEAT_MODE": {
-      try {
-        localStorage.setItem("tetplayer_repeat", action.payload);
-      } catch {
-        // ignore
-      }
       return {
         ...state,
         repeatMode: action.payload,
@@ -366,24 +371,13 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
     }
 
     case "TOGGLE_AUTOPLAY_RADIO": {
-      const nextAutoplay = !state.isAutoplayRadio;
-      try {
-        localStorage.setItem("tetplayer_autoplay_radio", String(nextAutoplay));
-      } catch {
-        // ignore
-      }
       return {
         ...state,
-        isAutoplayRadio: nextAutoplay,
+        isAutoplayRadio: !state.isAutoplayRadio,
       };
     }
 
     case "SET_AUTOPLAY_RADIO": {
-      try {
-        localStorage.setItem("tetplayer_autoplay_radio", String(action.payload));
-      } catch {
-        // ignore
-      }
       return {
         ...state,
         isAutoplayRadio: action.payload,
@@ -425,8 +419,13 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
       const newActive = [...state.activeQueue];
       newActive.splice(insertIdx, 0, track);
 
+      const origCurrentIdx = state.currentTrack
+        ? state.originalQueue.findIndex((t) => t.id === state.currentTrack!.id)
+        : -1;
+      const origInsertIdx =
+        origCurrentIdx >= 0 ? origCurrentIdx + 1 : state.originalQueue.length;
       const newOriginal = [...state.originalQueue];
-      newOriginal.splice(insertIdx, 0, track);
+      newOriginal.splice(origInsertIdx, 0, track);
 
       return {
         ...state,

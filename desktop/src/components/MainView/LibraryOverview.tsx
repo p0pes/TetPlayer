@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useEffect } from "react";
+import React, { useMemo, useState, useEffect, useCallback } from "react";
 import {
   Play,
   Pause,
@@ -87,14 +87,14 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
   item,
   isActivePlaying,
   isPlaying,
-  onSelect,
-  onQuickPlay,
+  onSelectItem,
+  onQuickPlayItem,
 }: {
   item: QuickAccessItem;
   isActivePlaying: boolean;
   isPlaying: boolean;
-  onSelect: () => void;
-  onQuickPlay: (e: React.MouseEvent) => void;
+  onSelectItem: (item: QuickAccessItem) => void;
+  onQuickPlayItem: (item: QuickAccessItem, isActivePlaying: boolean, e: React.MouseEvent) => void;
 }) {
   const [hasImgError, setHasImgError] = useState(false);
 
@@ -107,7 +107,7 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
 
   return (
     <div
-      onClick={onSelect}
+      onClick={() => onSelectItem(item)}
       onContextMenu={(e) => {
         if (item.kind === "playlist" && item.playlist) {
           triggerCollectionContextMenu(e, {
@@ -200,7 +200,7 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
         )}
         <button
           type="button"
-          onClick={onQuickPlay}
+          onClick={(e) => onQuickPlayItem(item, isActivePlaying, e)}
           title={
             isActivePlaying && isPlaying
               ? `Pausar ${item.title}`
@@ -251,6 +251,33 @@ export const LibraryOverview = React.memo(function LibraryOverview({
   density,
 }: LibraryOverviewProps) {
   const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  const handleSelectQuickItem = useCallback(
+    (item: QuickAccessItem) => {
+      if (item.kind === "playlist" && item.playlist) {
+        onSelectPlaylist(item.playlist);
+      } else if (item.kind === "album" && item.album) {
+        onSelectAlbum(item.album);
+      }
+    },
+    [onSelectPlaylist, onSelectAlbum]
+  );
+
+  const handleQuickPlayItem = useCallback(
+    (item: QuickAccessItem, isActivePlaying: boolean, e: React.MouseEvent) => {
+      e.stopPropagation();
+      if (isActivePlaying) {
+        onTogglePlayPause();
+        return;
+      }
+      if (item.kind === "playlist" && item.playlist) {
+        onPlayPlaylistQuick(item.playlist, e);
+      } else if (item.kind === "album" && item.album) {
+        onPlayAlbumQuick(item.album, e);
+      }
+    },
+    [onTogglePlayPause, onPlayPlaylistQuick, onPlayAlbumQuick]
+  );
 
   // Constrói até 8 itens de Acesso Rápido (Fixados na ordem do usuário + Ouvidos Recentemente)
   const quickAccessItems = useMemo<QuickAccessItem[]>(() => {
@@ -338,26 +365,9 @@ export const LibraryOverview = React.memo(function LibraryOverview({
                   key={`${item.kind}-${item.id}`}
                   item={item}
                   isActivePlaying={isActivePlaying}
-                  isPlaying={isPlaying}
-                  onSelect={() => {
-                    if (item.kind === "playlist" && item.playlist) {
-                      onSelectPlaylist(item.playlist);
-                    } else if (item.kind === "album" && item.album) {
-                      onSelectAlbum(item.album);
-                    }
-                  }}
-                  onQuickPlay={(e) => {
-                    e.stopPropagation();
-                    if (isActivePlaying) {
-                      onTogglePlayPause();
-                      return;
-                    }
-                    if (item.kind === "playlist" && item.playlist) {
-                      onPlayPlaylistQuick(item.playlist, e);
-                    } else if (item.kind === "album" && item.album) {
-                      onPlayAlbumQuick(item.album, e);
-                    }
-                  }}
+                  isPlaying={isActivePlaying && isPlaying}
+                  onSelectItem={handleSelectQuickItem}
+                  onQuickPlayItem={handleQuickPlayItem}
                 />
               );
             })}

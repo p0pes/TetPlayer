@@ -22,13 +22,14 @@ export function usePerformanceTelemetry(
   useEffect(() => {
     if (!enabled) return;
 
-    PerformanceTelemetry.start();
+    PerformanceTelemetry.retain();
     const unsubscribe = PerformanceTelemetry.subscribe((m) => {
       setMetrics(m);
     });
 
     return () => {
       unsubscribe();
+      PerformanceTelemetry.release();
     };
   }, [enabled]);
 

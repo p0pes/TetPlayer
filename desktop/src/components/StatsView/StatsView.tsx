@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   BarChart3,
@@ -27,28 +27,37 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
   const [isLoading, setIsLoading] = useState(true);
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
+  const statsRequestIdRef = useRef(0);
 
-  useEffect(() => {
-    loadStats();
-  }, [timeframe]);
-
-  async function loadStats() {
+  const loadStats = useCallback(async (targetTimeframe: number | null) => {
+    const requestId = ++statsRequestIdRef.current;
     setIsLoading(true);
     try {
       const data = await invoke<PlaybackStats>("get_playback_stats", {
-        timeframeDays: timeframe,
+        timeframeDays: targetTimeframe,
       });
+      if (statsRequestIdRef.current !== requestId) return;
       setStats(data);
     } catch (err) {
+      if (statsRequestIdRef.current !== requestId) return;
       console.error("Erro ao carregar estatísticas:", err);
     } finally {
-      setIsLoading(false);
+      if (statsRequestIdRef.current === requestId) {
+        setIsLoading(false);
+      }
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    loadStats(timeframe);
+    return () => {
+      statsRequestIdRef.current++;
+    };
+  }, [timeframe, loadStats]);
 
   async function handleConfirmClearStats() {
     await invoke("clear_playback_stats");
-    await loadStats();
+    await loadStats(timeframe);
   }
 
   const timeframeLabel =
@@ -280,8 +289,10 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
 
                       <div className="w-10 h-10 rounded-lg bg-[#1a1d28] overflow-hidden shrink-0 border border-[#222736]">
                         <img
-                          src={upgradeArtworkQuality(track.artwork_url, track.track_id)}
+                          src={upgradeArtworkQuality(track.artwork_url, track.track_id, "thumb")}
                           alt={track.title}
+                          loading="lazy"
+                          decoding="async"
                           referrerPolicy="no-referrer"
                           onError={(e) => handleArtworkError(e, track.track_id)}
                           className="w-full h-full object-cover"

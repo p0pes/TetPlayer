@@ -176,11 +176,11 @@ fn build_headers(session: &AuthSession, client_name: &str) -> HeaderMap {
     );
 
     let user_agent = if client_name == "ANDROID_MUSIC" {
-        "com.google.android.apps.youtube.music/6.20.51 (Linux; U; Android 13; pt_BR; Pixel 7)"
+        HeaderValue::from_static("com.google.android.apps.youtube.music/6.20.51 (Linux; U; Android 13; pt_BR; Pixel 7)")
     } else {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+        HeaderValue::from_static("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0")
     };
-    headers.insert(USER_AGENT, HeaderValue::from_str(user_agent).unwrap());
+    headers.insert(USER_AGENT, user_agent);
 
     if session.is_authenticated {
         if let Some(auth_user) = &session.auth_user {
@@ -316,7 +316,7 @@ pub async fn get_home_recommendations(session: &AuthSession) -> Result<Vec<Track
         .map_err(|e| format!("Erro no parse da página inicial: {e}"))?;
 
     let mut tracks = Vec::new();
-    extract_tracks_from_value(&json_val, &mut tracks);
+    extract_tracks_from_value_opts(&json_val, &mut tracks, false);
 
     let mut seen = std::collections::HashSet::new();
     tracks.retain(|t| seen.insert(t.id.clone()));
@@ -564,13 +564,13 @@ pub async fn get_playlist_tracks_with_limit(
 
     // Paginação Automática via Continuation Token (Item 1.2)
     let mut continuation = extract_continuation_token(&json_val);
+    let mut visited_tokens = std::collections::HashSet::new();
     let mut page_count = 1;
 
     while let Some(token) = continuation {
-        if page_count >= max_pages {
+        if page_count >= max_pages || !visited_tokens.insert(token.clone()) {
             break;
         }
-        let cont_url = format!("https://music.youtube.com/youtubei/v1/browse?continuation={token}&prettyPrint=false");
         let cont_payload = json!({
             "context": {
                 "client": {
@@ -583,7 +583,7 @@ pub async fn get_playlist_tracks_with_limit(
             "continuation": token
         });
 
-        match client.post(&cont_url).headers(headers.clone()).json(&cont_payload).send().await {
+        match client.post(url).headers(headers.clone()).json(&cont_payload).send().await {
             Ok(cont_resp) => {
                 if cont_resp.status().is_success() {
                     if let Ok(cont_text) = cont_resp.text().await {
@@ -759,6 +759,11 @@ pub async fn get_stream_info(session: &AuthSession, video_id: &str) -> Result<Op
                     }
                 }
             }
+        }
+
+        // Invalida VISITOR_DATA em cache quando VISIONOS falha, evitando 12h de fallbacks desperdiçados
+        if let Ok(mut guard) = CACHED_VISITOR_DATA.lock() {
+            *guard = None;
         }
     }
 
@@ -986,10 +991,12 @@ fn extract_user_playlists_from_value(val: &Value, playlists: &mut Vec<Playlist>)
                 if let Some(pl) = parse_user_playlist_two_row(item) {
                     playlists.push(pl);
                 }
+                return;
             } else if let Some(item) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(pl) = parse_user_playlist_responsive_item(item) {
                     playlists.push(pl);
                 }
+                return;
             }
 
             for v in map.values() {
@@ -1123,32 +1130,39 @@ fn parse_user_playlist_responsive_item(item: &Value) -> Option<Playlist> {
 }
 
 fn extract_tracks_from_value(val: &Value, tracks: &mut Vec<Track>) {
+    extract_tracks_from_value_opts(val, tracks, true);
+}
+
+fn extract_tracks_from_value_opts(val: &Value, tracks: &mut Vec<Track>, skip_carousels: bool) {
     match val {
         Value::Object(map) => {
             if let Some(item) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(track) = parse_responsive_item(item) {
                     tracks.push(track);
                 }
+                return;
             } else if let Some(item) = map.get("musicTwoRowItemRenderer") {
                 if let Some(track) = parse_two_row_item(item) {
                     tracks.push(track);
                 }
+                return;
             } else if let Some(item) = map.get("playlistPanelVideoRenderer") {
                 if let Some(track) = parse_playlist_panel_item(item) {
                     tracks.push(track);
                 }
+                return;
             }
 
             for (k, v) in map {
-                if k == "musicCarouselShelfRenderer" {
+                if skip_carousels && k == "musicCarouselShelfRenderer" {
                     continue;
                 }
-                extract_tracks_from_value(v, tracks);
+                extract_tracks_from_value_opts(v, tracks, skip_carousels);
             }
         }
         Value::Array(arr) => {
             for v in arr {
-                extract_tracks_from_value(v, tracks);
+                extract_tracks_from_value_opts(v, tracks, skip_carousels);
             }
         }
         _ => {}
@@ -1228,7 +1242,22 @@ fn parse_responsive_item(item: &Value) -> Option<Track> {
                     .iter()
                     .filter(|s| {
                         let lower = s.to_lowercase();
-                        lower != "música" && lower != "musica" && lower != "song" && lower != "canção" && lower != "cancao" && lower != "vídeo" && lower != "video" && !(s.contains(':') && s.len() <= 8)
+                        lower != "música"
+                            && lower != "musica"
+                            && lower != "song"
+                            && lower != "canção"
+                            && lower != "cancao"
+                            && lower != "vídeo"
+                            && lower != "video"
+                            && !lower.contains("visualizaç")
+                            && !lower.contains("visualizac")
+                            && !lower.contains("views")
+                            && !lower.contains("reproduç")
+                            && !lower.contains("reproduc")
+                            && !lower.contains("plays")
+                            && !lower.contains("ouvintes")
+                            && !lower.contains("listeners")
+                            && !(s.contains(':') && s.len() <= 8)
                     })
                     .collect();
 
@@ -1762,22 +1791,25 @@ fn parse_album_two_row(item: &Value) -> Option<Album> {
             if let Some(txt) = r["text"].as_str() {
                 let trimmed = txt.trim();
                 let lower = trimmed.to_lowercase();
-                if lower.contains("single") {
+                let nav_browse_id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str();
+                let is_artist_link = nav_browse_id.map(|id| id.starts_with("UC")).unwrap_or(false);
+                if !is_artist_link && matches!(lower.as_str(), "single" | "singles") {
                     album_type = Some("single".to_string());
-                } else if lower.contains("ep") {
+                } else if !is_artist_link && lower == "ep" {
                     album_type = Some("ep".to_string());
-                } else if trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                } else if !is_artist_link && trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
                     year = Some(trimmed.to_string());
                 } else if !trimmed.is_empty()
                     && trimmed != "•"
-                    && trimmed != "Álbum"
-                    && trimmed != "Album"
-                    && trimmed != "Single"
-                    && trimmed != "EP"
+                    && lower != "álbum"
+                    && lower != "album"
+                    && !matches!(lower.as_str(), "single" | "singles" | "ep")
                 {
-                    artist = trimmed.to_string();
-                    if let Some(a_id) = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str() {
-                        artist_id = Some(a_id.to_string());
+                    if artist == "Artista" || (is_artist_link && artist_id.is_none()) {
+                        artist = trimmed.to_string();
+                        if let Some(a_id) = nav_browse_id {
+                            artist_id = Some(a_id.to_string());
+                        }
                     }
                 }
             }
@@ -1843,22 +1875,23 @@ fn parse_album_responsive_item(item: &Value) -> Option<Album> {
                 if let Some(txt) = r["text"].as_str() {
                     let trimmed = txt.trim();
                     let lower = trimmed.to_lowercase();
-                    if lower.contains("single") {
+                    let nav_browse_id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str();
+                    let is_artist_link = nav_browse_id.map(|id| id.starts_with("UC")).unwrap_or(false);
+                    if !is_artist_link && matches!(lower.as_str(), "single" | "singles") {
                         album_type = Some("single".to_string());
-                    } else if lower.contains("ep") {
+                    } else if !is_artist_link && lower == "ep" {
                         album_type = Some("ep".to_string());
-                    } else if trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                    } else if !is_artist_link && trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
                         year = Some(trimmed.to_string());
                     } else if !trimmed.is_empty()
                         && trimmed != "•"
-                        && trimmed != "Álbum"
-                        && trimmed != "Album"
-                        && trimmed != "Single"
-                        && trimmed != "EP"
+                        && lower != "álbum"
+                        && lower != "album"
+                        && !matches!(lower.as_str(), "single" | "singles" | "ep")
                     {
-                        if artist == "Artista" {
+                        if artist == "Artista" || (is_artist_link && artist_id.is_none()) {
                             artist = trimmed.to_string();
-                            if let Some(a_id) = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str() {
+                            if let Some(a_id) = nav_browse_id {
                                 artist_id = Some(a_id.to_string());
                             }
                         }
@@ -1891,11 +1924,13 @@ fn extract_albums_from_value(val: &Value, albums: &mut Vec<Album>) {
                 if let Some(album) = parse_album_two_row(item) {
                     albums.push(album);
                 }
+                return;
             }
             if let Some(item) = map.get("musicResponsiveListItemRenderer") {
                 if let Some(album) = parse_album_responsive_item(item) {
                     albums.push(album);
                 }
+                return;
             }
             for v in map.values() {
                 extract_albums_from_value(v, albums);
@@ -2030,21 +2065,34 @@ fn extract_album_header(
                 if let Some(txt) = r["text"].as_str() {
                     let trimmed = txt.trim();
                     let lower = trimmed.to_lowercase();
-                    if lower.contains("single") {
+                    let nav_browse_id = r["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str();
+                    let is_artist_link = nav_browse_id.map(|id| id.starts_with("UC")).unwrap_or(false);
+                    if !is_artist_link && matches!(lower.as_str(), "single" | "singles") {
                         album_type = Some("single".to_string());
-                    } else if lower.contains("ep") {
+                    } else if !is_artist_link && lower == "ep" {
                         album_type = Some("ep".to_string());
-                    } else if trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                    } else if !is_artist_link && trimmed.len() == 4 && trimmed.chars().all(|c| c.is_ascii_digit()) {
                         year = Some(trimmed.to_string());
                     } else if artist == "Artista"
                         && !trimmed.is_empty()
                         && trimmed != "•"
-                        && trimmed != "Álbum"
-                        && trimmed != "Album"
-                        && trimmed != "Single"
-                        && trimmed != "EP"
+                        && lower != "álbum"
+                        && lower != "album"
+                        && !matches!(lower.as_str(), "single" | "singles" | "ep")
+                        && !lower.contains("música")
+                        && !lower.contains("musica")
+                        && !lower.contains("song")
+                        && !lower.contains("reproduç")
+                        && !lower.contains("reproduc")
+                        && !lower.contains("visualizaç")
+                        && !lower.contains("views")
                     {
                         artist = trimmed.to_string();
+                        if artist_id.is_none() {
+                            if let Some(id) = nav_browse_id.filter(|id| id.starts_with("UC")) {
+                                artist_id = Some(id.to_string());
+                            }
+                        }
                     }
                 }
             }
@@ -2096,8 +2144,11 @@ fn extract_album_header(
             let trimmed_date = pub_date.split('T').next().unwrap_or(pub_date).trim();
             if !trimmed_date.is_empty() {
                 release_date = Some(trimmed_date.to_string());
-                if year.is_none() && trimmed_date.len() >= 4 {
-                    year = Some(trimmed_date[..4].to_string());
+                if year.is_none() {
+                    let prefix: String = trimmed_date.chars().take(4).collect();
+                    if prefix.len() == 4 && prefix.chars().all(|c| c.is_ascii_digit()) {
+                        year = Some(prefix);
+                    }
                 }
             }
         }
@@ -2325,18 +2376,16 @@ pub async fn get_album_details(session: &AuthSession, browse_id: &str) -> Result
     );
 
     let mut current_token = extract_continuation_token(&json_val);
+    let mut visited_tokens = std::collections::HashSet::new();
     let mut pages_fetched = 1;
     const MAX_ALBUM_PAGES: usize = 10;
 
     while let Some(token) = current_token {
-        if pages_fetched >= MAX_ALBUM_PAGES {
+        if pages_fetched >= MAX_ALBUM_PAGES || !visited_tokens.insert(token.clone()) {
             break;
         }
         pages_fetched += 1;
 
-        let cont_url = format!(
-            "https://music.youtube.com/youtubei/v1/browse?continuation={token}&prettyPrint=false"
-        );
         let cont_payload = json!({
             "context": {
                 "client": {
@@ -2350,7 +2399,7 @@ pub async fn get_album_details(session: &AuthSession, browse_id: &str) -> Result
         });
 
         let cont_resp = match client
-            .post(&cont_url)
+            .post(url)
             .headers(headers.clone())
             .json(&cont_payload)
             .send()
@@ -2590,7 +2639,12 @@ pub fn extract_artist_browse_id_from_search(val: &Value, target_name: &str) -> O
                                             .filter(|id| id.starts_with("UC"))
                                         {
                                             let run_text = run["text"].as_str().unwrap_or("").trim().to_lowercase();
-                                            if !target_lower.is_empty() && (run_text == target_lower || run_text.contains(&target_lower) || target_lower.contains(&run_text)) {
+                                            if !target_lower.is_empty()
+                                                && !run_text.is_empty()
+                                                && (run_text == target_lower
+                                                    || run_text.contains(&target_lower)
+                                                    || target_lower.contains(&run_text))
+                                            {
                                                 return Some(bid.to_string());
                                             }
                                             if first_fallback_uc.is_none() {
@@ -3112,7 +3166,12 @@ pub async fn remove_track_from_playlist(
         .await
         .map_err(|e| format!("Falha ao ler resposta da remoção de música: {e}"))?;
 
-    if !status.is_success() {
+    let api_failed = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v["status"].as_str().map(|s| s == "STATUS_FAILED"))
+        .unwrap_or(false);
+
+    if !status.is_success() || api_failed {
         // Se tentou com set_video_id e falhou, tenta o fallback por removedVideoId
         if set_video_id.is_some() {
             let fallback_payload = json!({
@@ -3135,11 +3194,18 @@ pub async fn remove_track_from_playlist(
 
             if let Ok(fallback_resp) = client.post(url).headers(headers).json(&fallback_payload).send().await {
                 if fallback_resp.status().is_success() {
-                    return Ok(());
+                    let fb_text = fallback_resp.text().await.unwrap_or_default();
+                    let fb_failed = serde_json::from_str::<Value>(&fb_text)
+                        .ok()
+                        .and_then(|v| v["status"].as_str().map(|s| s == "STATUS_FAILED"))
+                        .unwrap_or(false);
+                    if !fb_failed {
+                        return Ok(());
+                    }
                 }
             }
         }
-        return Err(format!("YouTube Music retornou status {status} ao remover música: {text}"));
+        return Err(format!("YouTube Music retornou erro (HTTP {status}) ao remover música: {text}"));
     }
 
     Ok(())
@@ -3202,8 +3268,13 @@ pub async fn edit_playlist_metadata(
         .await
         .map_err(|e| format!("Falha ao ler resposta da edição de metadados: {e}"))?;
 
-    if !status.is_success() {
-        return Err(format!("YouTube Music retornou status {status} ao editar playlist: {text}"));
+    let api_failed = serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|v| v["status"].as_str().map(|s| s == "STATUS_FAILED"))
+        .unwrap_or(false);
+
+    if !status.is_success() || api_failed {
+        return Err(format!("YouTube Music retornou erro (HTTP {status}) ao editar playlist: {text}"));
     }
 
     Ok(())

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Sparkles, Download, X, ExternalLink, ArrowRight, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
 import {
   UpdateInfo,
@@ -17,6 +17,7 @@ interface UpdateModalProps {
 
 export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose }) => {
   const [installProgress, setInstallProgress] = useState<UpdateProgress | null>(null);
+  const backdropMouseDownRef = useRef(false);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(true, onClose, 140);
@@ -50,14 +51,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Bloqueia fechar acidentalmente com Esc se o download já estiver em progresso
-      if (e.key === "Escape" && !installProgress) {
+      // Bloqueia fechar acidentalmente com Esc apenas enquanto a atualização estiver em andamento
+      if (e.key === "Escape" && !isUpdating) {
         requestClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [requestClose, installProgress]);
+  }, [requestClose, isUpdating]);
 
   if (!shouldRender) return null;
 
@@ -65,8 +66,14 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
     <div
       role="dialog"
       aria-modal="true"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isUpdating) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !isUpdating) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >
@@ -130,17 +137,19 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
                 </span>
               </div>
 
-              {/* Barra de Progresso */}
+              {/* Barra de Progresso (GPU-accelerated via scaleX) */}
               <div className="w-full bg-white/10 rounded-full h-2 overflow-hidden">
                 <div
-                  className={`h-full transition-all duration-300 rounded-full ${
+                  className={`w-full h-full origin-left transition-transform duration-300 will-change-transform rounded-full ${
                     installProgress.status === "error"
                       ? "bg-rose-500"
                       : installProgress.status === "ready"
                       ? "bg-emerald-500"
                       : "bg-gradient-to-r from-indigo-500 to-purple-500"
                   }`}
-                  style={{ width: `${Math.max(5, installProgress.percent)}%` }}
+                  style={{
+                    transform: `scaleX(${Math.max(0.05, Math.min(1, installProgress.percent / 100))})`,
+                  }}
                 />
               </div>
 

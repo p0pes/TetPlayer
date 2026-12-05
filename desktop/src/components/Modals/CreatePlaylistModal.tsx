@@ -22,6 +22,8 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef(false);
+  const backdropMouseDownRef = useRef(false);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -33,13 +35,16 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
       setPrivacy("PRIVATE");
       setError(null);
       setIsSubmitting(false);
-      setTimeout(() => inputRef.current?.focus(), 50);
+      isSubmittingRef.current = false;
+      const focusTimer = setTimeout(() => inputRef.current?.focus(), 50);
+      return () => clearTimeout(focusTimer);
     }
   }, [isOpen, initialTitle]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !isSubmitting) {
+      if (e.key === "Escape" && !isSubmitting) {
         requestClose();
       }
     };
@@ -51,12 +56,14 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError("Por favor, digite um título para a playlist.");
       return;
     }
 
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setError(null);
@@ -65,6 +72,7 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
     } catch (err) {
       setError(humanizeApiError(err, "Falha ao criar playlist no YouTube Music."));
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -74,8 +82,14 @@ export const CreatePlaylistModal: React.FC<CreatePlaylistModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="create-playlist-title"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !isSubmitting) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >

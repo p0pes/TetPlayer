@@ -22,6 +22,8 @@ export const EditPlaylistModal: React.FC<EditPlaylistModalProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const isSubmittingRef = useRef(false);
+  const backdropMouseDownRef = useRef(false);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -32,13 +34,16 @@ export const EditPlaylistModal: React.FC<EditPlaylistModalProps> = ({
       setDescription(playlist.description || "");
       setError(null);
       setIsSubmitting(false);
-      setTimeout(() => titleInputRef.current?.focus(), 50);
+      isSubmittingRef.current = false;
+      const focusTimer = setTimeout(() => titleInputRef.current?.focus(), 50);
+      return () => clearTimeout(focusTimer);
     }
   }, [isOpen, playlist]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !isSubmitting) {
+      if (e.key === "Escape" && !isSubmitting) {
         requestClose();
       }
     };
@@ -50,20 +55,23 @@ export const EditPlaylistModal: React.FC<EditPlaylistModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current) return;
     const trimmedTitle = title.trim();
     if (!trimmedTitle) {
       setError("O título da playlist não pode ficar em branco.");
       return;
     }
 
+    isSubmittingRef.current = true;
     try {
       setIsSubmitting(true);
       setError(null);
-      await onSave(playlist.id, trimmedTitle, description.trim() || undefined);
+      await onSave(playlist.id, trimmedTitle, description.trim());
       requestClose();
     } catch (err) {
       setError(humanizeApiError(err, "Falha ao salvar detalhes da playlist."));
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -73,8 +81,14 @@ export const EditPlaylistModal: React.FC<EditPlaylistModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="edit-playlist-title"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isSubmitting) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !isSubmitting) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >

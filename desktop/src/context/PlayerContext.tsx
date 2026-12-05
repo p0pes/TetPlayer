@@ -13,7 +13,7 @@ import React, {
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Track, RepeatMode, NowPlayingTab } from "../types";
-import { useYouTubePlayer } from "../hooks/useYouTubePlayer";
+import { useYouTubePlayer, PLAYER_TIME_STORAGE_KEY } from "../hooks/useYouTubePlayer";
 import { useAuroraColor, prefetchArtworkColors } from "../hooks/useAuroraColor";
 import { prefetchStreamInfo } from "../services/streamCache";
 import { useMediaSession } from "../hooks/useMediaSession";
@@ -227,6 +227,39 @@ export function PlayerProvider({
     }
   }, [isNowPlayingOpen, showLyrics]);
 
+  // Persistência pura das preferências da fila fora do reducer (StrictMode-safe)
+  useEffect(() => {
+    try {
+      localStorage.setItem("tetplayer_shuffle", String(isShuffle));
+    } catch {
+      // ignore
+    }
+  }, [isShuffle]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("tetplayer_repeat", repeatMode);
+    } catch {
+      // ignore
+    }
+  }, [repeatMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("tetplayer_autoplay_radio", String(isAutoplayRadio));
+    } catch {
+      // ignore
+    }
+  }, [isAutoplayRadio]);
+
+  useEffect(() => {
+    return () => {
+      if (closeDrawerTimeoutRef.current) {
+        clearTimeout(closeDrawerTimeoutRef.current);
+      }
+    };
+  }, []);
+
   // Hook central do reprodutor do YouTube
   const {
     isPlaying,
@@ -236,6 +269,9 @@ export function PlayerProvider({
     isMuted,
     loadingTrackId,
     loadAndPlayVideo,
+    playPlayback,
+    pausePlayback,
+    stopPlayback,
     togglePlayPause: rawTogglePlayPause,
     seekTo,
     changeVolume,
@@ -255,15 +291,46 @@ export function PlayerProvider({
   // Controle de reprodução iniciada para restauração de sessão (Item 4.3)
   const hasStartedPlaybackRef = useRef(false);
 
+  const handlePlay = useCallback(() => {
+    if (!currentTrackRef.current) return;
+    if (!hasStartedPlaybackRef.current) {
+      hasStartedPlaybackRef.current = true;
+      loadAndPlayVideo(currentTrackRef.current.id, currentTimeRef.current, true);
+      return;
+    }
+    playPlayback();
+  }, [playPlayback, loadAndPlayVideo]);
+
+  const handlePause = useCallback(() => {
+    if (!currentTrackRef.current || !hasStartedPlaybackRef.current) return;
+    pausePlayback();
+  }, [pausePlayback]);
+
   const handleTogglePlayPause = useCallback(() => {
     if (!currentTrackRef.current) return;
     if (!hasStartedPlaybackRef.current) {
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(currentTrackRef.current.id, currentTimeRef.current);
+      loadAndPlayVideo(currentTrackRef.current.id, currentTimeRef.current, true);
       return;
     }
     rawTogglePlayPause();
   }, [rawTogglePlayPause, loadAndPlayVideo]);
+
+  // Persistência leve apenas do tempo (evita serializar duas filas inteiras a cada 4s)
+  const saveTimeOnly = useCallback(() => {
+    if (!currentTrackRef.current) return;
+    try {
+      localStorage.setItem(
+        PLAYER_TIME_STORAGE_KEY,
+        JSON.stringify({
+          currentTime: Math.floor(currentTimeRef.current),
+          duration: Math.floor(durationRef.current),
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Persistência e Restauração de Sessão (Item 4.3)
   const saveSession = useCallback(() => {
@@ -282,6 +349,13 @@ export function PlayerProvider({
         timestamp: Date.now(),
       };
       localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionData));
+      localStorage.setItem(
+        PLAYER_TIME_STORAGE_KEY,
+        JSON.stringify({
+          currentTime: sessionData.currentTime,
+          duration: sessionData.duration,
+        })
+      );
     } catch {
       // ignore
     }
@@ -310,12 +384,12 @@ export function PlayerProvider({
 
   useEffect(() => {
     if (!isPlaying) {
-      saveSession();
+      saveTimeOnly();
       return;
     }
-    const timer = window.setInterval(saveSession, 4000);
+    const timer = window.setInterval(saveTimeOnly, 4000);
     return () => window.clearInterval(timer);
-  }, [isPlaying, saveSession]);
+  }, [isPlaying, saveTimeOnly]);
 
   useEffect(() => {
     const handleBeforeUnload = () => {
@@ -345,12 +419,14 @@ export function PlayerProvider({
 
   const trayHandlersRef = useRef({
     togglePlayPause: handleTogglePlayPause,
+    pausePlayback: handlePause,
     handleNextTrack,
     handlePrevTrack,
     toggleMiniPlayer,
   });
   trayHandlersRef.current = {
     togglePlayPause: handleTogglePlayPause,
+    pausePlayback: handlePause,
     handleNextTrack,
     handlePrevTrack,
     toggleMiniPlayer,
@@ -358,11 +434,15 @@ export function PlayerProvider({
 
   // Escuta de Ações do System Tray e Teclas Globais de Mídia (Sugestão 2.2 & #82)
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen<string>("tray-action", (event) => {
       switch (event.payload) {
         case "toggle-play":
           trayHandlersRef.current.togglePlayPause();
+          break;
+        case "pause":
+          trayHandlersRef.current.pausePlayback();
           break;
         case "next-track":
           trayHandlersRef.current.handleNextTrack();
@@ -376,14 +456,19 @@ export function PlayerProvider({
       }
     })
       .then((fn) => {
-        unlisten = fn;
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
       })
       .catch((err) => {
         console.warn("Erro ao registrar listener do System Tray:", err);
       });
 
     return () => {
-      if (unlisten) unlisten();
+      cancelled = true;
+      unlisten?.();
     };
   }, []);
 
@@ -450,6 +535,12 @@ export function PlayerProvider({
     }
   }
 
+  // Pipeline de pré-carregamento inteligente da próxima faixa e controle de concorrência da rádio
+  const prefetchedTrackIdRef = useRef<string | null>(null);
+  const isFetchingRadioRef = useRef(false);
+  const fetchedRadioForTrackIdRef = useRef<string | null>(null);
+  const radioRequestIdRef = useRef(0);
+
   // Registrar reprodução no SQLite para o Resumo Musical (#81)
   function recordTrackPlayed(track: Track) {
     invoke("record_track_played", { track }).catch((err) => {
@@ -484,12 +575,16 @@ export function PlayerProvider({
     // Registrar no SQLite para o Resumo Musical
     recordTrackPlayed(track);
 
+    radioRequestIdRef.current += 1;
+
     const enqueueMode = SettingsService.getSetting("playlistEnqueueMode");
     if (enqueueMode === "append" && activeQueueRef.current.length > 0) {
       const existingQueue = activeQueueRef.current;
-      const filteredNew = queue.filter((t) => !existingQueue.some((e) => e.id === t.id));
+      const existingIds = new Set(existingQueue.map((e) => e.id));
+      const filteredNew = queue.filter((t) => !existingIds.has(t.id));
       const combined = [...existingQueue, ...filteredNew];
       const targetIndex = combined.findIndex((t) => t.id === track.id);
+      const preservedOriginalQueue = [...originalQueueRef.current, ...filteredNew];
       dispatchQueue({
         type: "PLAY_TRACK_WITH_QUEUE",
         payload: {
@@ -497,6 +592,7 @@ export function PlayerProvider({
           queue: combined,
           index: targetIndex >= 0 ? targetIndex : index,
           preserveExistingCount: existingQueue.length,
+          preservedOriginalQueue,
         },
       });
     } else {
@@ -560,14 +656,22 @@ export function PlayerProvider({
     const currentIdx = currentQueueIndexRef.current;
     dispatchQueue({ type: "REMOVE_FROM_QUEUE", payload: { index: idx } });
 
-    if (idx === currentIdx && queue.length > 1) {
-      const remaining = queue.filter((_, i) => i !== idx);
-      const nextIdx = Math.min(currentIdx, remaining.length - 1);
-      const nextTrack = remaining[nextIdx];
-      if (nextTrack) {
-        recordTrackPlayed(nextTrack);
-        hasStartedPlaybackRef.current = true;
-        loadAndPlayVideo(nextTrack.id, 0, true);
+    if (idx === currentIdx) {
+      if (queue.length <= 1) {
+        // Fila ficou vazia: encerra reprodução para evitar áudio fantasma
+        radioRequestIdRef.current += 1;
+        hasStartedPlaybackRef.current = false;
+        stopPlayback();
+      } else {
+        const remaining = queue.filter((_, i) => i !== idx);
+        const nextIdx = Math.min(currentIdx, remaining.length - 1);
+        const nextTrack = remaining[nextIdx];
+        if (nextTrack) {
+          radioRequestIdRef.current += 1;
+          recordTrackPlayed(nextTrack);
+          hasStartedPlaybackRef.current = true;
+          loadAndPlayVideo(nextTrack.id, 0, true);
+        }
       }
     }
   }
@@ -592,6 +696,7 @@ export function PlayerProvider({
       if (queue[currentIndex]) {
         recordTrackPlayed(queue[currentIndex]);
       }
+      hasStartedPlaybackRef.current = true;
       restartCurrentTrack();
       return;
     }
@@ -603,8 +708,10 @@ export function PlayerProvider({
       for (let i = currentIndex + 1; i < queue.length; i++) {
         if (DownloadsService.isDownloaded(queue[i]?.id)) {
           const nextTrack = queue[i];
+          radioRequestIdRef.current += 1;
           recordTrackPlayed(nextTrack);
           dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
+          hasStartedPlaybackRef.current = true;
           loadAndPlayVideo(nextTrack.id, 0, isManual);
           return;
         }
@@ -613,8 +720,10 @@ export function PlayerProvider({
         for (let i = 0; i <= currentIndex; i++) {
           if (DownloadsService.isDownloaded(queue[i]?.id)) {
             const wrapTrack = queue[i];
+            radioRequestIdRef.current += 1;
             recordTrackPlayed(wrapTrack);
             dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
+            hasStartedPlaybackRef.current = true;
             loadAndPlayVideo(wrapTrack.id, 0, isManual);
             return;
           }
@@ -626,34 +735,50 @@ export function PlayerProvider({
     const nextIndex = currentIndex + 1;
     if (nextIndex < queue.length) {
       const nextTrack = queue[nextIndex];
+      radioRequestIdRef.current += 1;
       recordTrackPlayed(nextTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: nextIndex } });
+      hasStartedPlaybackRef.current = true;
       loadAndPlayVideo(nextTrack.id, 0, isManual);
     } else if (repeat === "all" && queue.length > 0) {
       const firstTrack = queue[0];
+      radioRequestIdRef.current += 1;
       recordTrackPlayed(firstTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: 0 } });
+      hasStartedPlaybackRef.current = true;
       loadAndPlayVideo(firstTrack.id, 0, isManual);
     } else if (isAutoplayRadioRef.current && currentTrackRef.current) {
       // Autoplay Infinito: busca recomendações da rádio do YouTube Music
       const lastTrack = currentTrackRef.current;
       if (isFetchingRadioRef.current || fetchedRadioForTrackIdRef.current === lastTrack.id) return;
+      const reqId = ++radioRequestIdRef.current;
       isFetchingRadioRef.current = true;
       fetchedRadioForTrackIdRef.current = lastTrack.id;
       invoke<Track[]>("get_radio_tracks", { videoId: lastTrack.id })
         .then((radioTracks) => {
+          if (
+            reqId !== radioRequestIdRef.current ||
+            currentTrackRef.current?.id !== lastTrack.id
+          ) {
+            return;
+          }
           if (radioTracks && radioTracks.length > 0) {
+            const existingIds = new Set(activeQueueRef.current.map((t) => t.id));
+            const uniqueNew = radioTracks.filter((t) => !existingIds.has(t.id));
+            if (uniqueNew.length === 0) return;
             const nextIdx = activeQueueRef.current.length;
-            recordTrackPlayed(radioTracks[0]);
+            const firstNew = uniqueNew[0];
+            recordTrackPlayed(firstNew);
             dispatchQueue({
               type: "APPEND_RADIO_TRACKS",
-              payload: { tracks: radioTracks },
+              payload: { tracks: uniqueNew },
             });
             dispatchQueue({
               type: "PLAY_FROM_QUEUE",
               payload: { index: nextIdx },
             });
-            loadAndPlayVideo(radioTracks[0].id, 0, isManual);
+            hasStartedPlaybackRef.current = true;
+            loadAndPlayVideo(firstNew.id, 0, isManual);
           }
         })
         .catch((err) => {
@@ -673,6 +798,7 @@ export function PlayerProvider({
     if (queue.length === 0 || currentIndex === -1) return;
 
     if (currentTimeRef.current > 3) {
+      hasStartedPlaybackRef.current = true;
       restartCurrentTrack();
       return;
     }
@@ -681,8 +807,10 @@ export function PlayerProvider({
       for (let i = currentIndex - 1; i >= 0; i--) {
         if (DownloadsService.isDownloaded(queue[i]?.id)) {
           const prevTrack = queue[i];
+          radioRequestIdRef.current += 1;
           recordTrackPlayed(prevTrack);
           dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
+          hasStartedPlaybackRef.current = true;
           loadAndPlayVideo(prevTrack.id, 0, true);
           return;
         }
@@ -691,8 +819,10 @@ export function PlayerProvider({
         for (let i = queue.length - 1; i >= currentIndex; i--) {
           if (DownloadsService.isDownloaded(queue[i]?.id)) {
             const lastTrack = queue[i];
+            radioRequestIdRef.current += 1;
             recordTrackPlayed(lastTrack);
             dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
+            hasStartedPlaybackRef.current = true;
             loadAndPlayVideo(lastTrack.id, 0, true);
             return;
           }
@@ -704,14 +834,18 @@ export function PlayerProvider({
     const prevIndex = currentIndex - 1;
     if (prevIndex >= 0) {
       const prevTrack = queue[prevIndex];
+      radioRequestIdRef.current += 1;
       recordTrackPlayed(prevTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: prevIndex } });
+      hasStartedPlaybackRef.current = true;
       loadAndPlayVideo(prevTrack.id, 0, true);
     } else if (repeat === "all" && queue.length > 0) {
       const lastIndex = queue.length - 1;
       const lastTrack = queue[lastIndex];
+      radioRequestIdRef.current += 1;
       recordTrackPlayed(lastTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: lastIndex } });
+      hasStartedPlaybackRef.current = true;
       loadAndPlayVideo(lastTrack.id, 0, true);
     }
   }
@@ -773,8 +907,15 @@ export function PlayerProvider({
       return;
     }
     playTrackWithQueue(track, [track], 0);
+    const reqId = ++radioRequestIdRef.current;
     invoke<Track[]>("get_radio_tracks", { videoId: track.id })
       .then((radioTracks) => {
+        if (
+          reqId !== radioRequestIdRef.current ||
+          currentTrackRef.current?.id !== track.id
+        ) {
+          return;
+        }
         if (radioTracks && radioTracks.length > 0) {
           dispatchQueue({
             type: "APPEND_RADIO_TRACKS",
@@ -841,14 +982,14 @@ export function PlayerProvider({
     return activeQueue.slice(currentQueueIndex + 1);
   }, [activeQueue, currentQueueIndex]);
 
-  // SMTC Windows Media Session (Otimizado)
+  // SMTC Windows Media Session (Otimizado — play/pause explícitos)
   useMediaSession({
     currentTrack,
     isPlaying,
     currentTime,
     duration,
-    onPlay: () => handleTogglePlayPause(),
-    onPause: () => handleTogglePlayPause(),
+    onPlay: handlePlay,
+    onPause: handlePause,
     onNext: () => handleNextTrack(),
     onPrev: () => handlePrevTrack(),
     onSeekTo: (sec) => seekTo(sec),
@@ -874,11 +1015,6 @@ export function PlayerProvider({
     closeNowPlaying,
   });
 
-  // Pipeline de pré-carregamento inteligente da próxima faixa (Gapless Playback & Instant Skip)
-  const prefetchedTrackIdRef = useRef<string | null>(null);
-  const isFetchingRadioRef = useRef(false);
-  const fetchedRadioForTrackIdRef = useRef<string | null>(null);
-
   useEffect(() => {
     prefetchedTrackIdRef.current = null;
     isFetchingRadioRef.current = false;
@@ -901,11 +1037,12 @@ export function PlayerProvider({
     }
   }, [currentTrack?.id, upcomingTracks]);
 
-  // 2. Antecipação de rádio contínua quando a faixa atual estiver perto do fim
+  // 2. Antecipação de rádio contínua quando a faixa atual estiver perto do fim (inclusive na última faixa)
   useEffect(() => {
     if (!NetworkService.isOnline()) return;
     if (!duration || duration <= 15 || currentTime <= 10) return;
     const nextTrack = upcomingTracks[0];
+    const seedTrack = nextTrack ?? currentTrackRef.current;
 
     // Se rádio contínua estiver ativa e a fila estiver no fim, antecipa a busca
     if (currentTime / duration >= 0.88 || duration - currentTime <= 20) {
@@ -913,14 +1050,22 @@ export function PlayerProvider({
         isAutoplayRadioRef.current &&
         currentTrackRef.current &&
         upcomingTracks.length <= 1 &&
-        nextTrack?.id &&
+        seedTrack?.id &&
         !isFetchingRadioRef.current &&
-        fetchedRadioForTrackIdRef.current !== nextTrack.id
+        fetchedRadioForTrackIdRef.current !== seedTrack.id
       ) {
+        const expectedCurrentId = currentTrackRef.current.id;
+        const reqId = ++radioRequestIdRef.current;
         isFetchingRadioRef.current = true;
-        fetchedRadioForTrackIdRef.current = nextTrack.id;
-        invoke<Track[]>("get_radio_tracks", { videoId: nextTrack.id })
+        fetchedRadioForTrackIdRef.current = seedTrack.id;
+        invoke<Track[]>("get_radio_tracks", { videoId: seedTrack.id })
           .then((radioTracks) => {
+            if (
+              reqId !== radioRequestIdRef.current ||
+              currentTrackRef.current?.id !== expectedCurrentId
+            ) {
+              return;
+            }
             if (radioTracks && radioTracks.length > 0) {
               dispatchQueue({
                 type: "APPEND_RADIO_TRACKS",

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
   ArrowLeft,
   Music,
@@ -141,15 +141,23 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
     }
   };
 
+  const isRemovingDownloadsRef = useRef(false);
+
   const onRemoveDownloadsWithFeedback = async () => {
+    if (isRemovingDownloadsRef.current) return;
+    isRemovingDownloadsRef.current = true;
     try {
-      await handleRemovePlaylistDownloads();
-      setDownloadFeedback({
-        type: "info",
-        message: `Downloads offline de "${playlist.title}" removidos do disco.`,
-      });
+      const removed = await handleRemovePlaylistDownloads();
+      if (removed > 0) {
+        setDownloadFeedback({
+          type: "info",
+          message: `Downloads offline de "${playlist.title}" removidos do disco.`,
+        });
+      }
     } catch {
       // ignore
+    } finally {
+      isRemovingDownloadsRef.current = false;
     }
   };
 
@@ -249,7 +257,14 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
     return sorted;
   }, [tracks, searchFilter, sortBy]);
 
-  const isVirtualCollection = playlist.id === "VLLM";
+  const isVirtualCollection = playlist.id === "VLLM" || playlist.id === "OFFLINE_DOWNLOADS";
+
+  const handlePlayDisplayedTrack = useCallback(
+    (track: Track, idx: number) => {
+      onPlayTrack(track, idx, displayedTracks);
+    },
+    [onPlayTrack, displayedTracks]
+  );
 
   const totalDurationText = useMemo(() => {
     if (tracks.length === 0) return "";
@@ -577,7 +592,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
               !!onReorderTrack
             }
             onReorderTrack={onReorderTrack}
-            onPlayTrack={(track, idx) => onPlayTrack(track, idx, displayedTracks)}
+            onPlayTrack={handlePlayDisplayedTrack}
             onTogglePlayPause={onTogglePlayPause}
             parentRef={scrollRef}
           />

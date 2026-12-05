@@ -239,14 +239,22 @@ export const Sidebar = React.memo(function Sidebar({
     index: number;
     position: "before" | "after";
   } | null>(null);
-  const [dragGhostY, setDragGhostY] = useState<number>(0);
 
+  const dragGhostRef = useRef<HTMLDivElement | null>(null);
+  const dragGhostYRef = useRef<number>(0);
+  const searchFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pinnedListRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pointerYRef = useRef<number>(0);
   const dragItemOffsetYRef = useRef<number>(0);
   const autoScrollFrameRef = useRef<number | null>(null);
   const pinnedPlaylistsRef = useRef<SidebarCollectionItem[]>([]);
+
+  useEffect(() => {
+    return () => {
+      if (searchFocusTimerRef.current) clearTimeout(searchFocusTimerRef.current);
+    };
+  }, []);
 
   const pinnedSet = useMemo(() => new Set(pinnedPlaylistIds), [pinnedPlaylistIds]);
 
@@ -384,21 +392,28 @@ export const Sidebar = React.memo(function Sidebar({
         const y = pointerYRef.current;
         const edgeThreshold = 42;
         const maxSpeed = 8;
+        let delta = 0;
 
         if (y < rect.top + edgeThreshold) {
           const intensity = Math.min(
             1,
             (rect.top + edgeThreshold - y) / edgeThreshold
           );
-          scrollEl.scrollTop -= Math.ceil(intensity * maxSpeed);
-          updateTargetFromPointer();
+          delta = -Math.ceil(intensity * maxSpeed);
         } else if (y > rect.bottom - edgeThreshold) {
           const intensity = Math.min(
             1,
             (y - (rect.bottom - edgeThreshold)) / edgeThreshold
           );
-          scrollEl.scrollTop += Math.ceil(intensity * maxSpeed);
-          updateTargetFromPointer();
+          delta = Math.ceil(intensity * maxSpeed);
+        }
+
+        if (delta !== 0) {
+          const prevScrollTop = scrollEl.scrollTop;
+          scrollEl.scrollTop += delta;
+          if (scrollEl.scrollTop !== prevScrollTop) {
+            updateTargetFromPointer();
+          }
         }
       }
       autoScrollFrameRef.current = requestAnimationFrame(tickAutoScroll);
@@ -406,7 +421,11 @@ export const Sidebar = React.memo(function Sidebar({
 
     const handlePointerMove = (e: PointerEvent) => {
       pointerYRef.current = e.clientY;
-      setDragGhostY(e.clientY - dragItemOffsetYRef.current);
+      const nextY = e.clientY - dragItemOffsetYRef.current;
+      dragGhostYRef.current = nextY;
+      if (dragGhostRef.current) {
+        dragGhostRef.current.style.transform = `translate3d(0, ${nextY}px, 0) scale(1.02)`;
+      }
       updateTargetFromPointer();
     };
 
@@ -465,7 +484,8 @@ export const Sidebar = React.memo(function Sidebar({
       if (!next) {
         setSidebarSearch("");
       } else {
-        setTimeout(() => searchInputRef.current?.focus(), 30);
+        if (searchFocusTimerRef.current) clearTimeout(searchFocusTimerRef.current);
+        searchFocusTimerRef.current = setTimeout(() => searchInputRef.current?.focus(), 30);
       }
       return next;
     });
@@ -777,9 +797,8 @@ export const Sidebar = React.memo(function Sidebar({
                                   ? e.clientY - rect.top
                                   : 16;
                                 pointerYRef.current = e.clientY;
-                                setDragGhostY(
-                                  e.clientY - dragItemOffsetYRef.current
-                                );
+                                dragGhostYRef.current =
+                                  e.clientY - dragItemOffsetYRef.current;
                                 setDraggingIdx(idx);
                                 setDropTarget({ index: idx, position: "before" });
                               }}
@@ -795,7 +814,7 @@ export const Sidebar = React.memo(function Sidebar({
                               item={item}
                               isSelected={isSelected}
                               isActivePlaying={isActivePlaying}
-                              isPlaying={isPlaying}
+                              isPlaying={isActivePlaying && isPlaying}
                               onQuickPlay={(e) => handleQuickPlayItem(item, e)}
                             />
 
@@ -838,12 +857,13 @@ export const Sidebar = React.memo(function Sidebar({
                       );
                     })}
 
-                    {/* Card Flutuante (Ghost) acompanhando o cursor durante o Drag */}
+                    {/* Card Flutuante (Ghost) acompanhando o cursor durante o Drag (GPU translate3d) */}
                     {draggingIdx !== null && pinnedItems[draggingIdx] && (
                       <div
-                        className="fixed left-4 w-56 z-50 pointer-events-none flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#181b26]/95 backdrop-blur-xl text-white border border-[var(--accent)] shadow-[0_12px_30px_rgba(0,0,0,0.75)] ring-1 ring-[var(--accent-glow)] scale-[1.02]"
+                        ref={dragGhostRef}
+                        className="fixed top-0 left-4 w-56 z-50 pointer-events-none flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-[#181b26]/95 backdrop-blur-xl text-white border border-[var(--accent)] shadow-[0_12px_30px_rgba(0,0,0,0.75)] ring-1 ring-[var(--accent-glow)] will-change-transform"
                         style={{
-                          top: `${dragGhostY}px`,
+                          transform: `translate3d(0, ${dragGhostYRef.current}px, 0) scale(1.02)`,
                         }}
                       >
                         <div className="flex items-center gap-2 truncate">
@@ -889,7 +909,7 @@ export const Sidebar = React.memo(function Sidebar({
                           item={item}
                           isSelected={isSelected}
                           isActivePlaying={isActivePlaying}
-                          isPlaying={isPlaying}
+                          isPlaying={isActivePlaying && isPlaying}
                           onQuickPlay={(e) => handleQuickPlayItem(item, e)}
                         />
 

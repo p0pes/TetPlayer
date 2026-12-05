@@ -42,6 +42,7 @@ export function VirtualizedTrackList({
 
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const suppressClickRef = useRef(false);
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
   const onReorderRef = useRef(onReorderTrack);
   onReorderRef.current = onReorderTrack;
   const tracksRef = useRef(tracks);
@@ -73,6 +74,8 @@ export function VirtualizedTrackList({
   const handleDragStart = useCallback(
     (e: React.PointerEvent, index: number) => {
       if (!canReorder) return;
+      // Garante limpeza de eventual drag anterior ainda ativo antes de iniciar um novo
+      activeDragCleanupRef.current?.();
 
       const rowEl = (e.currentTarget as HTMLElement).closest("[data-track-index]") as HTMLElement | null;
       const rowRect = rowEl ? rowEl.getBoundingClientRect() : null;
@@ -162,10 +165,13 @@ export function VirtualizedTrackList({
         updateTargetFromPoint(ev.clientX, ev.clientY);
       };
 
-      const cleanupDrag = () => {
+      const cleanupDrag = (commitReorder = true) => {
         window.removeEventListener("pointermove", handlePointerMove);
         window.removeEventListener("pointerup", handlePointerUp);
         window.removeEventListener("pointercancel", handlePointerUp);
+        if (activeDragCleanupRef.current === abortCleanup) {
+          activeDragCleanupRef.current = null;
+        }
 
         const state = dragStateRef.current;
         if (state?.rafId) {
@@ -180,7 +186,7 @@ export function VirtualizedTrackList({
           setDragSourceIndex(null);
           setDragOverIndex(null);
           setDragGhostBox(null);
-          if (sourceIndex !== overIndex) {
+          if (commitReorder && sourceIndex !== overIndex) {
             onReorderRef.current?.(sourceIndex, overIndex);
           }
           setTimeout(() => {
@@ -191,8 +197,11 @@ export function VirtualizedTrackList({
         dragStateRef.current = null;
       };
 
+      const abortCleanup = () => cleanupDrag(false);
+      activeDragCleanupRef.current = abortCleanup;
+
       const handlePointerUp = () => {
-        cleanupDrag();
+        cleanupDrag(true);
       };
 
       window.addEventListener("pointermove", handlePointerMove);
@@ -204,9 +213,8 @@ export function VirtualizedTrackList({
 
   useEffect(() => {
     return () => {
-      if (dragStateRef.current?.rafId) {
-        cancelAnimationFrame(dragStateRef.current.rafId);
-      }
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
@@ -319,7 +327,7 @@ export function VirtualizedTrackList({
                 track={track}
                 index={idx}
                 isCurrent={isCurrent}
-                isPlaying={isPlaying}
+                isPlaying={isCurrent && isPlaying}
                 isLoadingThis={isLoadingThis}
                 playlistId={playlistId}
                 canReorder={canReorder}
@@ -327,7 +335,7 @@ export function VirtualizedTrackList({
                 dropPosition={getDropPosition(idx)}
                 onDragStart={handleDragStart}
                 shouldSuppressClick={shouldSuppressClick}
-                onPlay={() => onPlayTrack(track, idx)}
+                onPlay={onPlayTrack}
                 onTogglePlayPause={onTogglePlayPause}
               />
             );
@@ -390,26 +398,38 @@ function VirtualContainer({
     if (!el) return;
 
     const updateMargin = () => {
-      if (containerRef.current) {
-        const next = containerRef.current.offsetTop;
-        setScrollMargin((prev) => (prev !== next ? next : prev));
+      const node = containerRef.current;
+      if (!node) return;
+      const scrollEl = parentRef.current;
+      let next: number;
+      if (scrollEl) {
+        const nodeRect = node.getBoundingClientRect();
+        const scrollRect = scrollEl.getBoundingClientRect();
+        next = Math.max(0, Math.round(nodeRect.top - scrollRect.top + scrollEl.scrollTop));
+      } else {
+        next = node.offsetTop;
       }
+      setScrollMargin((prev) => (prev !== next ? next : prev));
     };
 
     updateMargin();
     window.addEventListener("resize", updateMargin);
 
     let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined" && el.parentElement) {
+    if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(updateMargin);
-      observer.observe(el.parentElement);
+      if (el.parentElement) observer.observe(el.parentElement);
+      const scrollContent = parentRef.current?.firstElementChild;
+      if (scrollContent && scrollContent !== el.parentElement) {
+        observer.observe(scrollContent);
+      }
     }
 
     return () => {
       window.removeEventListener("resize", updateMargin);
       observer?.disconnect();
     };
-  }, []);
+  }, [parentRef, tracks.length]);
 
   const rowVirtualizer = useVirtualizer({
     count: tracks.length,
@@ -431,6 +451,7 @@ function VirtualContainer({
     >
       {rowVirtualizer.getVirtualItems().map((virtualRow) => {
         const track = tracks[virtualRow.index];
+        if (!track) return null;
         const isCurrent = currentTrack?.id === track.id;
         const isLoadingThis = loadingTrackId === track.id;
 
@@ -452,7 +473,7 @@ function VirtualContainer({
               track={track}
               index={virtualRow.index}
               isCurrent={isCurrent}
-              isPlaying={isPlaying}
+              isPlaying={isCurrent && isPlaying}
               isLoadingThis={isLoadingThis}
               playlistId={playlistId}
               canReorder={canReorder}
@@ -460,7 +481,7 @@ function VirtualContainer({
               dropPosition={getDropPosition(virtualRow.index)}
               onDragStart={onDragStart}
               shouldSuppressClick={shouldSuppressClick}
-              onPlay={() => onPlayTrack(track, virtualRow.index)}
+              onPlay={onPlayTrack}
               onTogglePlayPause={onTogglePlayPause}
             />
           </div>

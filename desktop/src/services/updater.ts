@@ -47,20 +47,29 @@ export function getActiveNativeUpdate(): Update | null {
   return activeNativeUpdate;
 }
 
+function releaseNativeUpdate(update: Update | null): void {
+  if (update && typeof (update as { close?: () => Promise<void> }).close === "function") {
+    (update as { close: () => Promise<void> }).close().catch(() => {});
+  }
+}
+
 /**
  * Limpa ou define o Update nativo (usado para testes ou reset)
  */
 export function setActiveNativeUpdate(update: Update | null): void {
+  if (activeNativeUpdate && activeNativeUpdate !== update) {
+    releaseNativeUpdate(activeNativeUpdate);
+  }
   activeNativeUpdate = update;
 }
 
 /**
- * Formata bytes em formato legível (KB, MB, GB)
+ * Formata bytes em formato legível (KB, MB, GB, TB)
  */
 export function formatBytes(bytes?: number): string {
   if (!bytes || bytes <= 0) return "";
-  const units = ["B", "KB", "MB", "GB"];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(1024))));
   return `${(bytes / Math.pow(1024, i)).toFixed(1)} ${units[i]}`;
 }
 
@@ -105,7 +114,7 @@ export async function checkForAppUpdates(): Promise<UpdateInfo> {
   try {
     const update = await check();
     if (update && isNewerVersion(update.version, APP_VERSION)) {
-      activeNativeUpdate = update;
+      setActiveNativeUpdate(update);
       return {
         hasUpdate: true,
         currentVersion: APP_VERSION,
@@ -116,9 +125,15 @@ export async function checkForAppUpdates(): Promise<UpdateInfo> {
         isNativeUpdater: true,
       };
     }
+    if (update) {
+      releaseNativeUpdate(update);
+    }
+    // Se o updater nativo respondeu com sucesso e não há versão mais recente, evita consultas redundantes ao GitHub
+    setActiveNativeUpdate(null);
+    return defaultResult;
   } catch {
     // Fallback gracioso para a verificação direta no GitHub caso o endpoint nativo falhe ou não esteja pronto
-    activeNativeUpdate = null;
+    setActiveNativeUpdate(null);
   }
 
   // 2. Fallback: Checa na branch main e nas releases do GitHub

@@ -108,13 +108,21 @@ export function useKeyboardShortcuts({
 
       const h = stateAndHandlersRef.current;
 
+      const isTauriRuntime = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
       switch (e.code) {
         case "Space":
+          e.preventDefault();
+          h.togglePlayPause();
+          break;
         case "MediaPlayPause":
+          // No runtime Tauri, o plugin global-shortcut já trata teclas de mídia (evita disparo duplo)
+          if (isTauriRuntime) break;
           e.preventDefault();
           h.togglePlayPause();
           break;
         case "MediaTrackNext":
+          if (isTauriRuntime) break;
           e.preventDefault();
           h.handleNextTrack();
           break;
@@ -124,6 +132,7 @@ export function useKeyboardShortcuts({
           h.handleNextTrack();
           break;
         case "MediaTrackPrevious":
+          if (isTauriRuntime) break;
           e.preventDefault();
           h.handlePrevTrack();
           break;

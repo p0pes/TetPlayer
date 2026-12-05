@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { AlertTriangle, X, Loader2, Trash2 } from "lucide-react";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
 import { humanizeApiError } from "../../utils/errors";
@@ -22,6 +22,8 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
 }) => {
   const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const isDeletingRef = useRef(false);
+  const backdropMouseDownRef = useRef(false);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -29,13 +31,15 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setIsDeleting(false);
+      isDeletingRef.current = false;
       setError(null);
     }
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !isDeleting) {
+      if (e.key === "Escape" && !isDeleting) {
         requestClose();
       }
     };
@@ -46,6 +50,8 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   if (!shouldRender) return null;
 
   const handleConfirm = async () => {
+    if (isDeletingRef.current) return;
+    isDeletingRef.current = true;
     try {
       setIsDeleting(true);
       setError(null);
@@ -54,6 +60,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
     } catch (err) {
       setError(humanizeApiError(err, "Falha ao excluir item."));
       setIsDeleting(false);
+      isDeletingRef.current = false;
     }
   };
 
@@ -62,8 +69,14 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-delete-title"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !isDeleting) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !isDeleting) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >

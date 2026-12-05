@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Play,
   Shuffle,
@@ -53,7 +53,7 @@ export function triggerCollectionContextMenu(
   );
 }
 
-export function CollectionContextMenu({
+export const CollectionContextMenu = React.memo(function CollectionContextMenu({
   item,
   position,
   onClose,
@@ -67,12 +67,36 @@ export function CollectionContextMenu({
   onRemoveCollectionDownloads,
 }: CollectionContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const isClosingRef = useRef(false);
   const [isClosing, setIsClosing] = useState(false);
   const [downloadState, setDownloadState] = useState(() => ({
     isDownloading: false,
     isDownloaded: false,
     isAvailableOffline: false,
   }));
+
+  const isOpen = Boolean(item && position);
+
+  useEffect(() => {
+    if (isOpen) {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      isClosingRef.current = false;
+      setIsClosing(false);
+    }
+  }, [isOpen, item, position?.x, position?.y]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!item) return;
@@ -89,16 +113,21 @@ export function CollectionContextMenu({
   }, [item]);
 
   const handleClose = useCallback(() => {
-    if (isClosing) return;
+    if (isClosingRef.current) return;
+    isClosingRef.current = true;
     setIsClosing(true);
-    setTimeout(() => {
-      onClose();
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      isClosingRef.current = false;
       setIsClosing(false);
+      onClose();
     }, 120);
-  }, [isClosing, onClose]);
+  }, [onClose]);
 
-  // Fecha o menu ao clicar fora ou pressionar Escape
+  // Só registra listeners globais quando o menu está aberto e ignora scroll interno
   useEffect(() => {
+    if (!isOpen) return;
+
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         handleClose();
@@ -111,18 +140,25 @@ export function CollectionContextMenu({
       }
     }
 
+    function handleScroll(e: Event) {
+      if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) {
+        return;
+      }
+      handleClose();
+    }
+
     window.addEventListener("mousedown", handleClickOutside);
     window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("scroll", handleClose, true);
+    window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleClose);
 
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
       window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("scroll", handleClose, true);
+      window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleClose);
     };
-  }, [handleClose]);
+  }, [isOpen, handleClose]);
 
   if (!item || !position) return null;
 
@@ -201,9 +237,14 @@ export function CollectionContextMenu({
       ? `https://music.youtube.com/playlist?list=${playlist?.id}`
       : `https://music.youtube.com/browse/${album?.id}`;
 
-    navigator.clipboard?.writeText(url).then(() => {
-      showToast("Link copiado!");
-    });
+    navigator.clipboard
+      ?.writeText(url)
+      .then(() => {
+        showToast("Link copiado!");
+      })
+      .catch(() => {
+        showToast("Erro ao copiar link");
+      });
   }
 
   const title = isPlaylist ? playlist?.title || "Playlist" : album?.title || "Álbum";
@@ -394,4 +435,4 @@ export function CollectionContextMenu({
       </div>
     </>
   );
-}
+});

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useState, useEffect } from "react";
 import { Loader2, Flame, ListMusic, Pin, Play, Pause, Plus } from "lucide-react";
 import { Playlist } from "../../types";
 import { upgradeArtworkQuality } from "../../utils/artwork";
@@ -90,6 +90,11 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
   const [isImageLoaded, setIsImageLoaded] = useState(false);
   const [hasImageError, setHasImageError] = useState(false);
   const isLiked = pl.id === "VLLM";
+
+  useEffect(() => {
+    setIsImageLoaded(false);
+    setHasImageError(false);
+  }, [pl.artwork_url]);
 
   const handlePlayClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -387,7 +392,7 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
               pl={pl}
               isPinned={pinnedSet.has(pl.id)}
               isActivePlaying={activeCollectionId === pl.id}
-              isPlaying={isPlaying}
+              isPlaying={activeCollectionId === pl.id && isPlaying}
               isCompact={isCompact}
               onSelect={onSelectPlaylist}
               onTogglePin={onTogglePinPlaylist}

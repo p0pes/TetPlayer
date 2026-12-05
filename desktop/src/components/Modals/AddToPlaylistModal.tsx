@@ -32,6 +32,10 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   const [addProgress, setAddProgress] = useState<{ current: number; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const isAddingRef = useRef(false);
+  const closeDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const backdropMouseDownRef = useRef(false);
+  const addedTrackIdsByPlaylistRef = useRef<Map<string, Set<string>>>(new Map());
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -51,13 +55,23 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
       setAddedToId(null);
       setAddProgress(null);
       setError(null);
-      setTimeout(() => searchInputRef.current?.focus(), 50);
+      isAddingRef.current = false;
+      addedTrackIdsByPlaylistRef.current.clear();
+      const focusTimer = setTimeout(() => searchInputRef.current?.focus(), 50);
+      return () => {
+        clearTimeout(focusTimer);
+        if (closeDelayTimerRef.current) {
+          clearTimeout(closeDelayTimerRef.current);
+          closeDelayTimerRef.current = null;
+        }
+      };
     }
   }, [isOpen]);
 
   useEffect(() => {
+    if (!isOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && isOpen && !addingToId) {
+      if (e.key === "Escape" && !addingToId) {
         requestClose();
       }
     };
@@ -65,9 +79,11 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, addingToId, requestClose]);
 
-  // Filtra playlists excluindo VLLM e aplicando busca
+  // Filtra playlists excluindo coleções virtuais (VLLM, OFFLINE_DOWNLOADS) e aplicando busca
   const filteredPlaylists = useMemo(() => {
-    const available = playlists.filter((p) => p.id !== "VLLM");
+    const available = playlists.filter(
+      (p) => p.id !== "VLLM" && p.id !== "OFFLINE_DOWNLOADS"
+    );
     if (!searchQuery.trim()) return available;
     const q = searchQuery.trim().toLowerCase();
     return available.filter((p) => p.title.toLowerCase().includes(q));
@@ -76,27 +92,42 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   if (!shouldRender || targetTracks.length === 0) return null;
 
   const handleSelectPlaylist = async (playlist: Playlist) => {
-    if (addingToId) return;
+    if (isAddingRef.current || addingToId) return;
+    isAddingRef.current = true;
     try {
       setAddingToId(playlist.id);
       setError(null);
+      let addedSet = addedTrackIdsByPlaylistRef.current.get(playlist.id);
+      if (!addedSet) {
+        addedSet = new Set<string>();
+        addedTrackIdsByPlaylistRef.current.set(playlist.id, addedSet);
+      }
       if (isMultiple) {
         for (let i = 0; i < targetTracks.length; i++) {
+          const t = targetTracks[i];
           setAddProgress({ current: i + 1, total: targetTracks.length });
-          await onAddToPlaylist(playlist, targetTracks[i]);
+          if (addedSet.has(t.id)) continue;
+          await onAddToPlaylist(playlist, t);
+          addedSet.add(t.id);
         }
       } else {
-        await onAddToPlaylist(playlist, targetTracks[0]);
+        if (!addedSet.has(targetTracks[0].id)) {
+          await onAddToPlaylist(playlist, targetTracks[0]);
+          addedSet.add(targetTracks[0].id);
+        }
       }
       setAddedToId(playlist.id);
       setAddProgress(null);
-      setTimeout(() => {
+      if (closeDelayTimerRef.current) clearTimeout(closeDelayTimerRef.current);
+      closeDelayTimerRef.current = setTimeout(() => {
+        closeDelayTimerRef.current = null;
         requestClose();
       }, 700);
     } catch (err) {
       setError(humanizeApiError(err, "Falha ao adicionar música(s) à playlist."));
       setAddingToId(null);
       setAddProgress(null);
+      isAddingRef.current = false;
     }
   };
 
@@ -107,8 +138,14 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-to-playlist-title"
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !addingToId) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !addingToId) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >
@@ -195,11 +232,13 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 
           <button
             type="button"
+            disabled={!!addingToId}
             onClick={() => {
+              if (addingToId) return;
               onClose();
               onCreateNewPlaylist(sourceAlbumTitle, isMultiple ? targetTracks : undefined);
             }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 text-xs font-semibold shrink-0 cursor-pointer transition-all"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50 text-xs font-semibold shrink-0 cursor-pointer transition-all"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{isMultiple ? "Criar do Álbum" : "Criar Nova"}</span>

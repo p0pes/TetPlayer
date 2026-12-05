@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
 import {
   X,
@@ -91,6 +91,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [lastCheckedTime, setLastCheckedTime] = useState<string | null>(null);
   const [inAppProgress, setInAppProgress] = useState<UpdateProgress | null>(null);
   const [appStoragePath, setAppStoragePath] = useState<string>("");
+  const cacheSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const backdropMouseDownRef = useRef(false);
+
+  const isInAppUpdating =
+    inAppProgress?.status === "downloading" ||
+    inAppProgress?.status === "installing" ||
+    inAppProgress?.status === "ready";
+
+  useEffect(() => {
+    return () => {
+      if (cacheSuccessTimerRef.current) clearTimeout(cacheSuccessTimerRef.current);
+    };
+  }, []);
 
   const handleOpenStorageFolder = useCallback(async () => {
     try {
@@ -146,20 +159,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [isOpen]);
 
-  // Listener para fechar com tecla Escape
+  // Listener para fechar com tecla Escape (bloqueado durante update in-app ativo)
   useEffect(() => {
     if (!isOpen) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
         e.stopPropagation();
-        requestClose();
+        if (!isInAppUpdating) {
+          requestClose();
+        }
       }
     }
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, requestClose]);
+  }, [isOpen, isInAppUpdating, requestClose]);
 
   const updateSetting = useCallback(
     <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -175,7 +190,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await LocalCacheService.clearCache();
       setCacheSize(LocalCacheService.getEstimatedCacheSize());
       setCacheClearSuccess(true);
-      setTimeout(() => setCacheClearSuccess(false), 3000);
+      if (cacheSuccessTimerRef.current) clearTimeout(cacheSuccessTimerRef.current);
+      cacheSuccessTimerRef.current = setTimeout(() => {
+        cacheSuccessTimerRef.current = null;
+        setCacheClearSuccess(false);
+      }, 3000);
+    } catch (err) {
+      console.error("[Settings] Erro ao limpar cache:", err);
     } finally {
       setIsClearingCache(false);
     }
@@ -189,8 +210,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-modal="true"
       aria-labelledby="settings-modal-title"
       className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      onMouseDown={(e) => {
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) requestClose();
+        if (backdropMouseDownRef.current && e.target === e.currentTarget && !isInAppUpdating) {
+          requestClose();
+        }
+        backdropMouseDownRef.current = false;
       }}
     >
       <div className={`w-full max-w-2xl h-[580px] bg-[#0d0f17] border border-[#232838] rounded-2xl shadow-2xl flex flex-col overflow-hidden text-white cursor-default ${modalClassName}`}>
@@ -203,9 +230,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </h2>
           </div>
           <button
-            onClick={requestClose}
+            onClick={() => {
+              if (!isInAppUpdating) requestClose();
+            }}
+            disabled={isInAppUpdating}
             aria-label="Fechar configurações"
-            className="p-1.5 rounded-xl text-[#8c91a4] hover:text-white hover:bg-[#1f2436] transition-colors cursor-pointer"
+            className="p-1.5 rounded-xl text-[#8c91a4] hover:text-white hover:bg-[#1f2436] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1164,8 +1194,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
           <button
             type="button"
-            onClick={requestClose}
-            className="px-4 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium transition-colors cursor-pointer"
+            onClick={() => {
+              if (!isInAppUpdating) requestClose();
+            }}
+            disabled={isInAppUpdating}
+            className="px-4 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white font-medium transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Concluir
           </button>

@@ -24,6 +24,7 @@ function loadInitialLikedIds(): Set<string> {
 }
 
 let currentLikedIds: Set<string> = loadInitialLikedIds();
+const pendingLikeIds = new Set<string>();
 
 function saveLikedIds(ids: Set<string>): void {
   try {
@@ -55,9 +56,14 @@ export const LikesService = {
   async toggleLike(track: Track): Promise<boolean> {
     if (!track || !track.id) return false;
     const videoId = track.id;
+    if (pendingLikeIds.has(videoId)) {
+      return currentLikedIds.has(videoId);
+    }
+
     const wasLiked = currentLikedIds.has(videoId);
     const nextState = !wasLiked;
 
+    pendingLikeIds.add(videoId);
     // Atualização otimista de 0ms
     if (nextState) {
       currentLikedIds.add(videoId);
@@ -85,12 +91,22 @@ export const LikesService = {
       saveLikedIds(currentLikedIds);
       notifyListeners();
       return wasLiked;
+    } finally {
+      pendingLikeIds.delete(videoId);
     }
   },
 
   reconcileLikedTracks(tracks: Track[]): void {
     if (!tracks || !Array.isArray(tracks)) return;
     const freshIds = new Set(tracks.filter((t) => t && t.id).map((t) => t.id));
+    // Preserva o estado otimista de curtidas atualmente em voo
+    for (const pendingId of pendingLikeIds) {
+      if (currentLikedIds.has(pendingId)) {
+        freshIds.add(pendingId);
+      } else {
+        freshIds.delete(pendingId);
+      }
+    }
     let changed = false;
     if (freshIds.size !== currentLikedIds.size) {
       changed = true;

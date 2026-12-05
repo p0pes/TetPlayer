@@ -30,7 +30,7 @@ interface TrackRowProps {
   dropPosition?: "before" | "after" | null;
   onDragStart?: (e: React.PointerEvent, index: number) => void;
   shouldSuppressClick?: () => boolean;
-  onPlay: () => void;
+  onPlay: (track: Track, index: number) => void;
   onTogglePlayPause?: () => void;
   onContextMenu?: (e: React.MouseEvent, track: Track) => void;
 }
@@ -99,7 +99,7 @@ export const TrackRow = React.memo(function TrackRow({
     if (isCurrent && onTogglePlayPause) {
       onTogglePlayPause();
     } else {
-      onPlay();
+      onPlay(track, index);
     }
   }
 
@@ -108,7 +108,7 @@ export const TrackRow = React.memo(function TrackRow({
       data-track-index={index}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
-      className={`relative flex items-center justify-between p-3 rounded-xl border transition-all cursor-pointer group ${
+      className={`relative flex items-center justify-between p-3 rounded-xl border transition-[background-color,border-color,opacity,transform] cursor-pointer group ${
         !isPlayable ? "opacity-40 hover:opacity-60" : ""
       } ${
         isDraggingThis
@@ -227,6 +227,10 @@ export const TrackRow = React.memo(function TrackRow({
             <span
               onClick={(e) => {
                 e.stopPropagation();
+                if (shouldSuppressClick?.()) {
+                  e.preventDefault();
+                  return;
+                }
                 if (track.artist) {
                   window.dispatchEvent(
                     new CustomEvent("tetplayer:search-artist", {
@@ -246,10 +250,14 @@ export const TrackRow = React.memo(function TrackRow({
                 <span
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (shouldSuppressClick?.()) {
+                      e.preventDefault();
+                      return;
+                    }
                     window.dispatchEvent(
                       new CustomEvent("tetplayer:open-album", {
                         detail: {
-                          albumId: (track as any).album_id || undefined,
+                          albumId: track.album_id || undefined,
                           albumTitle: track.album,
                           artist: track.artist,
                           artworkUrl: track.artwork_url,

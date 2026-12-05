@@ -279,7 +279,7 @@ export const AlbumGridView = React.memo(function AlbumGridView({
               isPinned={pinnedSet.has(album.id)}
               onTogglePin={onTogglePinAlbum}
               isActivePlaying={activeCollectionId === album.id}
-              isPlaying={isPlaying}
+              isPlaying={activeCollectionId === album.id && isPlaying}
               onTogglePlayPause={onTogglePlayPause}
               density={density}
             />

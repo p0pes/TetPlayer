@@ -1,4 +1,5 @@
 import { Component, ErrorInfo, ReactNode } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, RefreshCw, Trash2 } from "lucide-react";
 
 interface Props {
@@ -32,6 +33,10 @@ export class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
     console.error("[ErrorBoundary] Erro crítico capturado na interface:", error, errorInfo);
     this.setState({ errorInfo });
+    // Garante que a janela principal fique visível caso o erro ocorra durante o boot antes de App montar
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      invoke("show_main_window").catch(() => {});
+    }
   }
 
   handleReload = (): void => {
@@ -40,7 +45,19 @@ export class ErrorBoundary extends Component<Props, State> {
 
   handleResetAndReload = (): void => {
     try {
-      localStorage.clear();
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (
+          key &&
+          (key.startsWith("tetplayer_cache_") ||
+            key.startsWith("tetplayer_palette_") ||
+            key === "tetplayer_session")
+        ) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((key) => localStorage.removeItem(key));
       sessionStorage.clear();
     } catch {
       // ignore
@@ -70,7 +87,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </div>
 
             {this.state.error && (
-              <div className="w-full bg-[#0a0c13] border border-white/5 rounded-xl p-3 text-left overflow-auto max-h-48 text-[11px] font-mono text-red-300">
+              <div className="w-full bg-[#0a0c13] border border-white/5 rounded-xl p-3 text-left overflow-auto max-h-48 text-[11px] font-mono text-red-300 select-text">
                 <p className="font-semibold">{this.state.error.name}: {this.state.error.message}</p>
                 {this.state.error.stack && (
                   <pre className="mt-2 text-[10px] text-[#8c91a4] whitespace-pre-wrap">

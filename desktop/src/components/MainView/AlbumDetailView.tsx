@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import {
   ArrowLeft,
   Disc3,
@@ -277,6 +277,14 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
 }: AlbumDetailViewProps) {
   const [hasImageError, setHasImageError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isRemovingDownloadsRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const pinnedSet = useMemo(() => new Set(pinnedAlbumIds), [pinnedAlbumIds]);
   const isPinned = pinnedSet.has(album.id);
@@ -370,14 +378,20 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
   };
 
   const onRemoveDownloadsWithFeedback = async () => {
+    if (isRemovingDownloadsRef.current) return;
+    isRemovingDownloadsRef.current = true;
     try {
-      await handleRemoveAlbumDownloads();
-      setDownloadFeedback({
-        type: "info",
-        message: `Downloads offline de "${displayAlbum.title}" removidos do disco.`,
-      });
+      const removed = await handleRemoveAlbumDownloads();
+      if (removed > 0) {
+        setDownloadFeedback({
+          type: "info",
+          message: `Downloads offline de "${displayAlbum.title}" removidos do disco.`,
+        });
+      }
     } catch {
       // ignore
+    } finally {
+      isRemovingDownloadsRef.current = false;
     }
   };
 
@@ -409,11 +423,24 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
 
   const handleCopyLink = () => {
     const url = `https://music.youtube.com/browse/${album.id}`;
-    navigator.clipboard?.writeText(url).then(() => {
-      setIsCopied(true);
-      setTimeout(() => setIsCopied(false), 2200);
-    });
+    navigator.clipboard
+      ?.writeText(url)
+      .then(() => {
+        setIsCopied(true);
+        if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setIsCopied(false), 2200);
+      })
+      .catch(() => {
+        // Clipboard pode estar indisponível em contextos sem foco
+      });
   };
+
+  const handleSelectRelated = useCallback(
+    (a: Album) => {
+      onSelectRelatedAlbum?.(a);
+    },
+    [onSelectRelatedAlbum]
+  );
 
   const albumTypeLabel =
     displayAlbum.album_type === "ep"
@@ -643,7 +670,7 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
           </div>
         </div>
 
-        {isLoading ? (
+        {isLoading && tracks.length === 0 ? (
           <div className="py-16 flex flex-col items-center justify-center gap-3 text-[#71778c]">
             <Loader2 className="w-8 h-8 animate-spin text-[var(--accent)]" />
             <span className="text-xs font-medium">Carregando faixas do álbum...</span>
@@ -662,7 +689,7 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
                 tracks={tracks}
                 albumArtist={displayAlbum.artist}
                 isCurrent={currentTrack?.id === track.id}
-                isPlaying={isPlaying}
+                isPlaying={currentTrack?.id === track.id && isPlaying}
                 isLoadingThis={loadingTrackId === track.id}
                 onPlayTrack={onPlayTrack}
                 onTogglePlayPause={onTogglePlayPause}
@@ -692,7 +719,7 @@ export const AlbumDetailView = React.memo(function AlbumDetailView({
                 <AlbumCard
                   key={relAlbum.id}
                   album={relAlbum}
-                  onSelect={(a) => onSelectRelatedAlbum && onSelectRelatedAlbum(a)}
+                  onSelect={handleSelectRelated}
                   onPlay={onPlayAlbumQuick}
                   isPinned={pinnedSet.has(relAlbum.id)}
                   onTogglePin={onTogglePinAlbum}

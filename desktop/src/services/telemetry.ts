@@ -40,12 +40,15 @@ class PerformanceTelemetryService {
   private animFrameId: number | null = null;
   private lastTime = 0;
   private frameCount = 0;
+  private lastSampleCount = 0;
   private totalFrameTime = 0;
   private jankCount = 0;
   private droppedFrames = 0;
   private currentFps = 60;
   private avgFps = 60;
   private lastWarningTime = 0;
+  private activeSubscribers = 0;
+  private visibilityListener: (() => void) | null = null;
   private listeners: Set<MetricsListener> = new Set();
   private warningListeners: Set<WarningListener> = new Set();
 
@@ -64,6 +67,26 @@ class PerformanceTelemetryService {
   private activeScreenLoads = new Map<string, number>();
 
   /**
+   * Retém uma referência de uso do loop rAF (para hooks React); inicia quando 0 -> 1.
+   */
+  retain(): void {
+    this.activeSubscribers++;
+    if (this.activeSubscribers === 1) {
+      this.start();
+    }
+  }
+
+  /**
+   * Libera uma referência de uso do loop rAF; encerra o loop ao chegar a 0.
+   */
+  release(): void {
+    this.activeSubscribers = Math.max(0, this.activeSubscribers - 1);
+    if (this.activeSubscribers === 0) {
+      this.stop();
+    }
+  }
+
+  /**
    * Inicia o monitoramento de FPS e telemetria de renderização
    */
   start(): void {
@@ -76,13 +99,32 @@ class PerformanceTelemetryService {
     this.frameCount = 0;
     this.totalFrameTime = 0;
 
+    if (typeof document !== "undefined" && !this.visibilityListener) {
+      this.visibilityListener = () => {
+        if (!document.hidden) {
+          // Reseta o relógio ao retornar do background para não registrar falsos janks
+          this.lastTime = performance.now();
+          this.frameCount = 0;
+          this.totalFrameTime = 0;
+        }
+      };
+      document.addEventListener("visibilitychange", this.visibilityListener);
+    }
+
     const tick = (now: number) => {
       if (!this.isRunning) return;
+
+      if (typeof document !== "undefined" && document.hidden) {
+        this.lastTime = now;
+        this.animFrameId = window.requestAnimationFrame(tick);
+        return;
+      }
 
       const delta = now - this.lastTime;
       this.lastTime = now;
 
-      if (delta > 0) {
+      // Ignora deltas anômalos (> 500ms) causados por suspensão/minimização da janela
+      if (delta > 0 && delta < 500) {
         this.frameCount++;
         this.totalFrameTime += delta;
 
@@ -100,6 +142,7 @@ class PerformanceTelemetryService {
           const fps = Math.round((this.frameCount * 1000) / this.totalFrameTime);
           this.currentFps = fps;
           this.avgFps = Math.min(144, Math.max(0, fps));
+          this.lastSampleCount = this.frameCount;
           this.frameCount = 0;
           this.totalFrameTime = 0;
           this.notifyListeners();
@@ -120,6 +163,10 @@ class PerformanceTelemetryService {
     if (this.animFrameId !== null && typeof window !== "undefined") {
       window.cancelAnimationFrame(this.animFrameId);
       this.animFrameId = null;
+    }
+    if (this.visibilityListener && typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.visibilityListener);
+      this.visibilityListener = null;
     }
   }
 
@@ -143,6 +190,16 @@ class PerformanceTelemetryService {
   startTrackTransition(toTrackId: string, fromTrackId: string | null = null): void {
     if (!toTrackId) return;
     const now = performance.now();
+    // Expira transições pendentes abandonadas (ex: skips rápidos) para evitar vazamento de memória
+    for (const [key, entry] of this.activeTrackTransitions) {
+      if (now - entry.startTime > 30000) {
+        this.activeTrackTransitions.delete(key);
+      }
+    }
+    if (this.activeTrackTransitions.size >= 50) {
+      const oldest = this.activeTrackTransitions.keys().next().value;
+      if (oldest) this.activeTrackTransitions.delete(oldest);
+    }
     this.activeTrackTransitions.set(toTrackId, {
       fromTrackId,
       startTime: now,
@@ -293,7 +350,7 @@ class PerformanceTelemetryService {
       frameTimeMs: this.avgFps > 0 ? +(1000 / this.avgFps).toFixed(1) : 0,
       jankCount: this.jankCount,
       droppedFrames: this.droppedFrames,
-      sampleCount: this.frameCount,
+      sampleCount: this.lastSampleCount || this.frameCount,
     };
   }
 
@@ -339,6 +396,7 @@ class PerformanceTelemetryService {
    */
   reset(): void {
     this.frameCount = 0;
+    this.lastSampleCount = 0;
     this.totalFrameTime = 0;
     this.jankCount = 0;
     this.droppedFrames = 0;

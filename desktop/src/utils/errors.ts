@@ -9,7 +9,7 @@ export function humanizeApiError(error: unknown, fallbackMessage = "Ocorreu um e
 
   // 1. YouTube Music: 403 Forbidden / PERMISSION_DENIED (Tentativa de deletar ou editar playlists de terceiros/comunidade)
   if (
-    raw.includes("403") ||
+    /\b403\b/.test(raw) ||
     raw.includes("PERMISSION_DENIED") ||
     raw.includes("The caller does not have permission") ||
     raw.includes("Forbidden")
@@ -19,7 +19,7 @@ export function humanizeApiError(error: unknown, fallbackMessage = "Ocorreu um e
 
   // 2. Erros de Autenticação / Sessão Expirada
   if (
-    raw.includes("401") ||
+    /\b401\b/.test(raw) ||
     raw.includes("UNAUTHENTICATED") ||
     raw.includes("Usuário não autenticado") ||
     raw.includes("sessão")
@@ -28,7 +28,7 @@ export function humanizeApiError(error: unknown, fallbackMessage = "Ocorreu um e
   }
 
   // 3. Item não encontrado (404)
-  if (raw.includes("404") || raw.includes("NOT_FOUND")) {
+  if (/\b404\b/.test(raw) || raw.includes("NOT_FOUND")) {
     return "O item solicitado não foi encontrado ou não está mais disponível no YouTube Music.";
   }
 

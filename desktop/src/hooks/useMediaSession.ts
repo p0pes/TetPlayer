@@ -40,7 +40,7 @@ export function useMediaSession({
   onPrevRef.current = onPrev;
   onSeekToRef.current = onSeekTo;
 
-  // 1. Configuração dos metadados e handlers estáveis (apenas quando a faixa muda)
+  // 1. Configuração dos metadados SMTC (atualiza apenas quando a faixa muda ou limpa ao esvaziar fila)
   useEffect(() => {
     if (!("mediaSession" in navigator)) return;
 
@@ -63,7 +63,15 @@ export function useMediaSession({
           { src: artUrl, sizes: "512x512", type: "image/jpeg" },
         ],
       });
+    } else {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
     }
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, currentTrack?.album, currentTrack?.artwork_url]);
+
+  // 2. Registro único e estável dos action handlers do MediaSession (sem re-registrar a cada faixa)
+  useEffect(() => {
+    if (!("mediaSession" in navigator)) return;
 
     try {
       navigator.mediaSession.setActionHandler("play", () => onPlayRef.current());
@@ -105,14 +113,14 @@ export function useMediaSession({
         }
       }
     };
-  }, [currentTrack?.id]);
+  }, []);
 
-  // 2. Sincronizar estado de reprodução no SMTC
+  // 3. Sincronizar estado de reprodução no SMTC
   useEffect(() => {
-    if ("mediaSession" in navigator) {
+    if ("mediaSession" in navigator && currentTrack) {
       navigator.mediaSession.playbackState = isPlaying ? "playing" : "paused";
     }
-  }, [isPlaying]);
+  }, [isPlaying, currentTrack]);
 
   // 3. Sincronizar posição no SMTC com throttling de 1s para não sobrecarregar IPC
   const lastPositionUpdateRef = useRef<number>(0);
