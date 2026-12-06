@@ -77,7 +77,7 @@ TetPlayer/
 │   ├── ARQUITETURA.md           <- Este documento com especificações técnicas
 │   ├── mockup_preview.html      <- Mockup interativo da UI (PC e Celular)
 │   ├── desktop/                 <- Documentação específica Desktop (SUGESTOES.md, CORRECOES.md)
-│   └── mobile/                  <- [Futuro] Documentação específica Mobile
+│   └── mobile/                  <- Documentação específica Mobile (PLANEJAMENTO.md, SUGESTOES.md, CORRECOES.md)
 │
 ├── .agents/                     <- Governança de agentes, regras e skills (Antigravity)
 │   ├── rules/code_writer.md     <- Regra permanente de implementação sênior com zero regressões

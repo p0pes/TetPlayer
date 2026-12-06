@@ -18,9 +18,10 @@ docs/
 │   ├── SUGESTOES.md           <- Roadmap estratégico, pesquisa de mercado, 41 itens concluídos e sugestões v1.1+
 │   └── CORRECOES.md           <- Relatório de auditoria técnica contínua, histórico de bugs e débitos técnicos
 │
-└── mobile/                    <- [Planejado] Documentação do TetPlayer Mobile (Android Nativo / Jetpack Compose)
+└── mobile/                    <- Documentação específica do TetPlayer Mobile (Android Nativo / Jetpack Compose)
+    ├── PLANEJAMENTO.md        <- Roteiro estruturado em etapas (Fase 0 a Fase 6) e protocolo de conexão
     ├── SUGESTOES.md           <- Roadmap e features planejadas para o app móvel
-    └── CORRECOES.md           <- Auditorias e correções da versão mobile
+    └── CORRECOES.md           <- Checklist preventivo, auditorias e correções da versão mobile
 ```
 
 ---
@@ -36,11 +37,16 @@ O **TetPlayer Desktop** é a aplicação principal para computador, desenvolvida
 
 ---
 
-## 📱 2. Módulo Mobile (`mobile/`) *(Próxima Fase)*
+## 📱 2. Módulo Mobile (`mobile/`) *(Em Preparação)*
 
 O **TetPlayer Mobile** será o cliente complementar desenvolvido em **Kotlin nativo com Jetpack Compose e AndroidX Media3 (ExoPlayer)**, funcionando como receptor de áudio em segundo plano com tela apagada e sincronização local via WebSocket.
 
-* Documentos dedicados de sugestões e correções mobile serão alocados em `docs/mobile/` conforme o desenvolvimento avançar.
+* 📋 **[Planejamento Mestre de Implementação (`PLANEJAMENTO.md`)](file:///d:/progrmação/programas/TetPlayer/docs/mobile/PLANEJAMENTO.md):**  
+  Roteiro estruturado em 7 fases (do servidor local Rust no Desktop ao app Android completo), protocolo JSON WebSocket e especificações de identidade visual.
+* 🚀 **[Roadmap e Sugestões Mobile (`SUGESTOES.md`)](file:///d:/progrmação/programas/TetPlayer/docs/mobile/SUGESTOES.md):**  
+  Diferenciais de conectividade Bluetooth/Wi-Fi, Motion Cover com giroscópio, equalizador nativo e sincronização offline.
+* 🛡️ **[Auditoria e Correções Mobile (`CORRECOES.md`)](file:///d:/progrmação/programas/TetPlayer/docs/mobile/CORRECOES.md):**  
+  Checklist preventivo Android/Media3 e registro contínuo de auditorias técnicas.
 
 ---
 

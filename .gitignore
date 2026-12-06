@@ -27,6 +27,7 @@ Cargo.lock.temp
 
 # Android / Mobile
 .gradle/
+.kotlin/
 build/
 **/build/
 local.properties
@@ -34,6 +35,10 @@ local.properties
 *.apk
 *.aab
 *.dex
+*.ap_
+*.jks
+*.keystore
+app/release/
 captures/
 
 # IDEs & Editors
