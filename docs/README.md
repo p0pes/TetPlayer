@@ -62,3 +62,4 @@ O **TetPlayer Mobile** será o cliente complementar desenvolvido em **Kotlin nat
 O desenvolvimento e a manutenção contínua do TetPlayer são orquestrados por diretrizes avançadas configuradas em `.agents/`:
 * ✍️ **Code Writer (`.agents/rules/code_writer.md`):** Regra permanente e inegociável de engenharia de software sênior (zero regressões, tipagem estrita, tratamento de erro resiliente e fidelidade ao design system).
 * 🔍 **Reviewer (`.agents/skills/reviewer/SKILL.md`):** Habilidade automática especializada em inspeção de segurança, auditoria de performance, UX/UI e atualização do relatório `CORRECOES.md`.
+* 📚 **Docs Sync Guide (`.agents/skills/docs-sync-guide/SKILL.md`):** Habilidade obrigatória de consulta prévia a `docs/` (sem implementar nada fora do pedido) e atualização contínua de checks, descobertas e sugestões após cada implementação.
