@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod server;
 pub mod stats;
 pub mod ytm;
 
@@ -1845,6 +1846,9 @@ pub fn run() {
         })
         .setup(|app| {
 
+            // Inicializar Servidor Local (WebSocket + Stream Proxy + mDNS/UDP) para o TetPlayer Mobile
+            server::start_mobile_hub_server(app.handle().clone());
+
             // Registrar atalhos globais de mídia no sistema operacional
             use tauri_plugin_global_shortcut::GlobalShortcutExt;
             let shortcuts = [
@@ -2009,7 +2013,11 @@ pub fn run() {
             read_offline_track,
             is_track_downloaded,
             get_downloaded_tracks,
-            delete_downloaded_track
+            delete_downloaded_track,
+            server::get_mobile_hub_info,
+            server::regenerate_mobile_pairing_token,
+            server::sync_mobile_hub_state,
+            server::send_mobile_remote_command
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

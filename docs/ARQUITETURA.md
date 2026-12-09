@@ -4,7 +4,7 @@
 * **Cenário:** O computador não possui conectividade Bluetooth direta (ou o usuário prefere não sobrecarregar o PC com dongles), e utiliza fones de ouvido sem fio pareados ao smartphone. Manter um navegador web aberto no PC apenas para ouvir música no YouTube consome recursos excessivos de CPU e memória RAM (geralmente > 600MB a 1GB).
 * **Solução:** Criar o ecossistema pessoal **TetPlayer**, ultra-leve e integrado, dividido em:
   1. **Desktop App (PC Hub):** Funciona como Hub central e player com interface moderna dark idêntica ao YouTube Music Premium, consumindo pouquíssima memória (< 50MB de RAM), com extração automática de cookies de sessão de navegadores locais e controle total da fila e da reprodução.
-  2. **Mobile App (Celular Receptor):** Aplicativo Android nativo que atua como receptor de áudio em segundo plano conectado via Wi-Fi local ao PC, enviando o áudio para o fone Bluetooth pareado com tela apagada e controles na tela de bloqueio.
+  2. **Mobile App (Player Híbrido Independente + Receptor PC):** Aplicativo Android nativo que funciona **100% sozinho** (com cliente InnerTube próprio, login Google criptografado no Android Keystore, rádio contínua, letras e downloads offline no celular) e também atua como receptor de áudio em segundo plano conectado via Wi-Fi local ao PC Hub (`PC Sync`), enviando o áudio para o fone Bluetooth com tela apagada e controles na tela de bloqueio.
   3. **Comunicação em Tempo Real:** Protocolo bidirecional via WebSocket na rede local (com descoberta mDNS), permitindo sincronização instantânea de estado, volume, seek e comandos de mídia.
 
 ---

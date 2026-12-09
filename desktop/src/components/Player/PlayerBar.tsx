@@ -15,6 +15,7 @@ import {
   Radio,
   Tv,
   Heart,
+  Smartphone,
 } from "lucide-react";
 import { usePlayer } from "../../context/PlayerContext";
 import { TimelineScrubber } from "./TimelineScrubber";
@@ -49,7 +50,13 @@ export const PlayerBar = memo(function PlayerBar() {
     toggleMute,
     toggleShowQueue,
     toggleShowLyrics,
+    outputRoute,
+    mobileHubInfo,
+    isMobileHubModalOpen,
+    openMobileHubModal,
   } = usePlayer();
+
+  const connectedMobileCount = mobileHubInfo?.connectedClients.length ?? 0;
 
   const { isLiked, toggleLike } = useLikedTrack(currentTrack);
   const isDrawerOpen = isNowPlayingOpen || showLyrics;
@@ -329,6 +336,33 @@ export const PlayerBar = memo(function PlayerBar() {
           <Mic2 className="w-4 h-4 shrink-0" />
           {isDrawerOpen && nowPlayingTab === "lyrics" && (
             <span className="w-1 h-1 rounded-full bg-[var(--accent)] absolute bottom-1 left-1/2 -translate-x-1/2" />
+          )}
+        </button>
+
+        {/* Botão TetPlayer Mobile Hub (Conexão Wi-Fi / Roteamento Celular) */}
+        <button
+          type="button"
+          onClick={openMobileHubModal}
+          aria-label="TetPlayer Mobile Hub"
+          aria-pressed={isMobileHubModalOpen || outputRoute === "MOBILE_PHONE"}
+          title={
+            outputRoute === "MOBILE_PHONE"
+              ? "Reproduzindo no Celular (Clique para gerenciar)"
+              : connectedMobileCount > 0
+              ? `Celular conectado (${connectedMobileCount}) — Clique para gerenciar`
+              : "Conectar TetPlayer Mobile (Wi-Fi / Bluetooth)"
+          }
+          className={`p-2 rounded-lg transition-colors cursor-pointer relative shrink-0 ${
+            outputRoute === "MOBILE_PHONE"
+              ? "text-emerald-400 bg-emerald-500/15 border border-emerald-500/40"
+              : connectedMobileCount > 0
+              ? "text-emerald-300 hover:text-white hover:bg-[#1a1d28]"
+              : "text-[#8c91a4] hover:text-white hover:bg-[#1a1d28]"
+          }`}
+        >
+          <Smartphone className="w-4 h-4 shrink-0" />
+          {connectedMobileCount > 0 && (
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute bottom-1 left-1/2 -translate-x-1/2" />
           )}
         </button>
 

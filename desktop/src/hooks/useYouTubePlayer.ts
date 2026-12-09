@@ -41,17 +41,29 @@ function readInitialPlayerTimes(): { currentTime: number; duration: number } {
 
 interface UseYouTubePlayerProps {
   crossfadeSeconds: number;
+  outputRoute?: "LOCAL_PC" | "MOBILE_PHONE";
+  onRemoteCommand?: (cmd: {
+    action: "PLAY" | "PAUSE" | "SEEK" | "STOP" | "SET_VOLUME";
+    positionMs?: number;
+    volume?: number;
+  }) => void;
   onTrackEnded: () => void;
   onTrackError: (msg: string) => void;
 }
 
 export function useYouTubePlayer({
   crossfadeSeconds,
+  outputRoute = "LOCAL_PC",
+  onRemoteCommand,
   onTrackEnded,
   onTrackError,
 }: UseYouTubePlayerProps) {
   const ytPlayerRef = useRef<YouTubePlayerInstance | null>(null);
-  const activeEngineRef = useRef<"native" | "iframe">("iframe");
+  const activeEngineRef = useRef<"native" | "iframe" | "remote">("iframe");
+  const outputRouteRef = useRef<"LOCAL_PC" | "MOBILE_PHONE">(outputRoute);
+  outputRouteRef.current = outputRoute;
+  const onRemoteCommandRef = useRef(onRemoteCommand);
+  onRemoteCommandRef.current = onRemoteCommand;
   const currentVideoIdRef = useRef<string | null>(null);
   const activeLoadedVideoIdRef = useRef<string | null>(null);
   const loadRequestIdRef = useRef<number>(0);
@@ -378,6 +390,9 @@ export function useYouTubePlayer({
 
     // Sincronizador unificado de timeline (80ms para sincronia de letras e scrubber)
     const interval = setInterval(() => {
+      if (activeEngineRef.current === "remote") {
+        return;
+      }
       // Impede leitura da posição da faixa antiga (ex: 10s) enquanto a nova faixa está carregando
       if (activeLoadedVideoIdRef.current !== currentVideoIdRef.current) {
         return;
@@ -500,6 +515,25 @@ export function useYouTubePlayer({
       startTransitionGuard();
       isPlayingRef.current = true;
       setIsPlaying(true);
+
+      // Rota Remota (TetPlayer Mobile): pausa motores locais e delega o streaming ao celular
+      if (outputRouteRef.current === "MOBILE_PHONE") {
+        activeEngineRef.current = "remote";
+        nativeAudioEngine.stop();
+        if (ytPlayerRef.current) {
+          try {
+            ytPlayerRef.current.pauseVideo();
+            ytPlayerRef.current.mute();
+          } catch {
+            // ignore
+          }
+        }
+        activeLoadedVideoIdRef.current = videoId;
+        PerformanceTelemetry.endTrackTransition(videoId);
+        clearTransitionGuard();
+        setLoadingTrackId(null);
+        return;
+      }
 
       // 0. Modo Offline / Híbrido Local: Se a faixa está baixada em disco, toca instantaneamente com fallback defensivo
       if (DownloadsService.isDownloaded(videoId)) {
@@ -645,6 +679,12 @@ export function useYouTubePlayer({
 
   const playPlayback = useCallback(() => {
     clearTransitionGuard();
+    if (activeEngineRef.current === "remote") {
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      onRemoteCommandRef.current?.({ action: "PLAY" });
+      return;
+    }
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.play().catch(console.error);
       isPlayingRef.current = true;
@@ -659,6 +699,12 @@ export function useYouTubePlayer({
 
   const pausePlayback = useCallback(() => {
     clearTransitionGuard();
+    if (activeEngineRef.current === "remote") {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      onRemoteCommandRef.current?.({ action: "PAUSE" });
+      return;
+    }
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.pause();
       isPlayingRef.current = false;
@@ -675,11 +721,15 @@ export function useYouTubePlayer({
     loadRequestIdRef.current += 1;
     clearTransitionGuard();
     shouldFadeInCurrentTrackRef.current = false;
+    const wasRemote = activeEngineRef.current === "remote";
     currentVideoIdRef.current = null;
     activeLoadedVideoIdRef.current = null;
     if (iframeCheckTimerRef.current !== null) {
       window.clearInterval(iframeCheckTimerRef.current);
       iframeCheckTimerRef.current = null;
+    }
+    if (wasRemote) {
+      onRemoteCommandRef.current?.({ action: "STOP" });
     }
     nativeAudioEngine.stop();
     if (ytPlayerRef.current) {
@@ -711,6 +761,14 @@ export function useYouTubePlayer({
     const clamped = Math.max(0, Math.min(seconds, dur || 99999));
     setCurrentTime(clamped);
     currentTimeRef.current = clamped;
+
+    if (activeEngineRef.current === "remote") {
+      onRemoteCommandRef.current?.({
+        action: "SEEK",
+        positionMs: Math.round(clamped * 1000),
+      });
+      return;
+    }
 
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.seek(clamped);
@@ -755,6 +813,11 @@ export function useYouTubePlayer({
       // ignore
     }
 
+    if (activeEngineRef.current === "remote") {
+      onRemoteCommandRef.current?.({ action: "SET_VOLUME", volume: clamped });
+      return;
+    }
+
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.setVolume(clamped);
       lastAppliedNativeVolumeRef.current = clamped;
@@ -777,7 +840,9 @@ export function useYouTubePlayer({
       } catch {
         // ignore
       }
-      if (activeEngineRef.current === "native") {
+      if (activeEngineRef.current === "remote") {
+        onRemoteCommandRef.current?.({ action: "SET_VOLUME", volume: volumeRef.current });
+      } else if (activeEngineRef.current === "native") {
         nativeAudioEngine.setVolume(volumeRef.current);
         lastAppliedNativeVolumeRef.current = volumeRef.current;
       } else if (ytPlayerRef.current) {
@@ -794,7 +859,9 @@ export function useYouTubePlayer({
       } catch {
         // ignore
       }
-      if (activeEngineRef.current === "native") {
+      if (activeEngineRef.current === "remote") {
+        onRemoteCommandRef.current?.({ action: "SET_VOLUME", volume: 0 });
+      } else if (activeEngineRef.current === "native") {
         nativeAudioEngine.setVolume(0);
         lastAppliedNativeVolumeRef.current = 0;
       } else if (ytPlayerRef.current) {
@@ -808,6 +875,13 @@ export function useYouTubePlayer({
     shouldFadeInCurrentTrackRef.current = false;
     setCurrentTime(0);
     currentTimeRef.current = 0;
+    if (activeEngineRef.current === "remote") {
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      onRemoteCommandRef.current?.({ action: "SEEK", positionMs: 0 });
+      onRemoteCommandRef.current?.({ action: "PLAY" });
+      return;
+    }
     if (activeEngineRef.current === "native") {
       nativeAudioEngine.seek(0);
       nativeAudioEngine.play().catch(console.error);
@@ -820,6 +894,51 @@ export function useYouTubePlayer({
       setIsPlaying(true);
     }
   }, []);
+
+  const silenceLocalForRemote = useCallback(
+    (videoId: string | null) => {
+      clearTransitionGuard();
+      activeEngineRef.current = "remote";
+      if (videoId) {
+        currentVideoIdRef.current = videoId;
+        activeLoadedVideoIdRef.current = videoId;
+      }
+      nativeAudioEngine.stop();
+      if (ytPlayerRef.current) {
+        try {
+          ytPlayerRef.current.pauseVideo();
+          ytPlayerRef.current.mute();
+        } catch {
+          // ignore
+        }
+      }
+      setLoadingTrackId(null);
+    },
+    [clearTransitionGuard]
+  );
+
+  const applyRemoteProgress = useCallback(
+    (videoId: string, positionSec: number, durationSec: number, remoteIsPlaying: boolean) => {
+      if (outputRouteRef.current !== "MOBILE_PHONE") return;
+      if (currentVideoIdRef.current && currentVideoIdRef.current !== videoId) return;
+      currentVideoIdRef.current = videoId;
+      activeLoadedVideoIdRef.current = videoId;
+      setLoadingTrackId(null);
+      if (typeof positionSec === "number" && !isNaN(positionSec) && positionSec >= 0) {
+        currentTimeRef.current = positionSec;
+        setCurrentTime(positionSec);
+      }
+      if (typeof durationSec === "number" && !isNaN(durationSec) && durationSec > 0) {
+        durationRef.current = durationSec;
+        setDuration(durationSec);
+      }
+      if (isPlayingRef.current !== remoteIsPlaying) {
+        isPlayingRef.current = remoteIsPlaying;
+        setIsPlaying(remoteIsPlaying);
+      }
+    },
+    []
+  );
 
   return {
     ytPlayerRef,
@@ -839,5 +958,7 @@ export function useYouTubePlayer({
     changeVolume,
     toggleMute,
     restartCurrentTrack,
+    silenceLocalForRemote,
+    applyRemoteProgress,
   };
 }

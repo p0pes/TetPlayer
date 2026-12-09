@@ -22,9 +22,16 @@ import { prefetchTrackLyrics } from "../hooks/useLyrics";
 import { PlaybackProgressProvider } from "./PlaybackProgressContext";
 import { playerReducer, createInitialQueueState, SESSION_STORAGE_KEY, StoredSessionData } from "./playerReducer";
 import { TrackContextMenu, ContextMenuPosition } from "../components/ContextMenu/TrackContextMenu";
-import { SettingsService } from "../services/settings";
+import { SettingsService, AccentTheme } from "../services/settings";
 import { NetworkService } from "../services/network";
 import { DownloadsService } from "../services/downloads";
+import {
+  MobileHubInfo,
+  MobileHubService,
+  MobileIncomingEvent,
+  OutputRoute,
+} from "../services/mobileHub";
+import { MobileHubModal } from "../components/Modals/MobileHubModal";
 
 interface PlayerContextType {
   currentTrack: Track | null;
@@ -52,6 +59,13 @@ interface PlayerContextType {
 
   isMiniPlayer: boolean;
   toggleMiniPlayer: () => void;
+
+  outputRoute: OutputRoute;
+  setOutputRoute: (route: OutputRoute) => void;
+  mobileHubInfo: MobileHubInfo | null;
+  isMobileHubModalOpen: boolean;
+  openMobileHubModal: () => void;
+  closeMobileHubModal: () => void;
 
   isNowPlayingOpen: boolean;
   isDrawerClosing: boolean;
@@ -165,12 +179,28 @@ export function PlayerProvider({
   const [crossfadeSeconds, setCrossfadeSecondsState] = useState<number>(() => {
     return SettingsService.getSetting("crossfadeSeconds");
   });
+  const [accentTheme, setAccentTheme] = useState<AccentTheme>(() => {
+    return SettingsService.getSetting("accentTheme");
+  });
+
+  // Estado do TetPlayer Mobile Hub & Rota de Saída de Áudio (Fase 0)
+  const [outputRoute, setOutputRouteState] = useState<OutputRoute>("LOCAL_PC");
+  const outputRouteRef = useRef<OutputRoute>(outputRoute);
+  outputRouteRef.current = outputRoute;
+  const [mobileHubInfo, setMobileHubInfo] = useState<MobileHubInfo | null>(null);
+  const [isMobileHubModalOpen, setIsMobileHubModalOpen] = useState(false);
+
+  const openMobileHubModal = useCallback(() => setIsMobileHubModalOpen(true), []);
+  const closeMobileHubModal = useCallback(() => setIsMobileHubModalOpen(false), []);
 
   // Listener para sincronização reativa com o SettingsService
   useEffect(() => {
     return SettingsService.subscribe((settings, key) => {
       if (!key || key === "crossfadeSeconds") {
         setCrossfadeSecondsState(settings.crossfadeSeconds);
+      }
+      if (!key || key === "accentTheme") {
+        setAccentTheme(settings.accentTheme);
       }
       if (!key || key === "isAutoplayRadio") {
         dispatchQueue({ type: "SET_AUTOPLAY_RADIO", payload: settings.isAutoplayRadio });
@@ -260,7 +290,7 @@ export function PlayerProvider({
     };
   }, []);
 
-  // Hook central do reprodutor do YouTube
+  // Hook central do reprodutor do YouTube (com suporte a delegação remota para o Mobile Hub)
   const {
     isPlaying,
     currentTime,
@@ -277,11 +307,18 @@ export function PlayerProvider({
     changeVolume,
     toggleMute,
     restartCurrentTrack,
+    silenceLocalForRemote,
+    applyRemoteProgress,
   } = useYouTubePlayer({
     crossfadeSeconds,
+    outputRoute,
+    onRemoteCommand: (cmd) => MobileHubService.sendRemoteCommand(cmd),
     onTrackEnded: () => handleNextTrack(false),
     onTrackError: (msg) => setErrorMessage(msg),
   });
+
+  const isPlayingStateRef = useRef(isPlaying);
+  isPlayingStateRef.current = isPlaying;
 
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
@@ -416,6 +453,44 @@ export function PlayerProvider({
     dispatchQueue({ type: "TOGGLE_AUTOPLAY_RADIO" });
     SettingsService.updateSetting("isAutoplayRadio", next);
   }
+
+  // Alternar rota de saída entre PC local e Celular conectado (Fase 0 Mobile Hub)
+  const setOutputRoute = useCallback(
+    (nextRoute: OutputRoute) => {
+      const prevRoute = outputRouteRef.current;
+      if (prevRoute === nextRoute) return;
+      outputRouteRef.current = nextRoute;
+      setOutputRouteState(nextRoute);
+
+      const track = currentTrackRef.current;
+      if (nextRoute === "MOBILE_PHONE") {
+        silenceLocalForRemote(track?.id ?? null);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: { message: "Áudio redirecionado para o TetPlayer Mobile." },
+            })
+          );
+        }
+      } else {
+        MobileHubService.sendRemoteCommand({ action: "STOP" });
+        if (track && isPlayingStateRef.current) {
+          hasStartedPlaybackRef.current = true;
+          loadAndPlayVideo(track.id, currentTimeRef.current, true);
+        } else {
+          hasStartedPlaybackRef.current = false;
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: { message: "Áudio retornado para este PC." },
+            })
+          );
+        }
+      }
+    },
+    [silenceLocalForRemote, loadAndPlayVideo]
+  );
 
   const trayHandlersRef = useRef({
     togglePlayPause: handleTogglePlayPause,
@@ -1021,6 +1096,242 @@ export function PlayerProvider({
     fetchedRadioForTrackIdRef.current = null;
   }, [currentTrack?.id]);
 
+  // ============================================================================
+  // Sincronização Bidirecional com o TetPlayer Mobile Hub (Fase 0)
+  // ============================================================================
+  const lastSyncedMobileTrackKeyRef = useRef<string>("");
+  const mobileHandlersRef = useRef({
+    handlePlay,
+    handlePause,
+    handleTogglePlayPause,
+    handleNextTrack,
+    handlePrevTrack,
+    handlePlayFromQueue,
+    seekTo,
+    changeVolume,
+    toggleShuffle,
+    cycleRepeatMode,
+    setOutputRoute,
+    applyRemoteProgress,
+  });
+  mobileHandlersRef.current = {
+    handlePlay,
+    handlePause,
+    handleTogglePlayPause,
+    handleNextTrack,
+    handlePrevTrack,
+    handlePlayFromQueue,
+    seekTo,
+    changeVolume,
+    toggleShuffle,
+    cycleRepeatMode,
+    setOutputRoute,
+    applyRemoteProgress,
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) {
+      return;
+    }
+    let cancelled = false;
+    let unlistenClients: (() => void) | undefined;
+    let unlistenEvents: (() => void) | undefined;
+
+    MobileHubService.getHubInfo()
+      .then((info) => {
+        if (!cancelled && info) setMobileHubInfo(info);
+      })
+      .catch(() => {});
+
+    listen<MobileHubInfo>("mobile-hub-clients-changed", (event) => {
+      if (!cancelled) {
+        setMobileHubInfo(event.payload);
+      }
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlistenClients = fn;
+      })
+      .catch(() => {});
+
+    listen<MobileIncomingEvent>("mobile-hub-event", (event) => {
+      if (cancelled) return;
+      const data = event.payload;
+      const h = mobileHandlersRef.current;
+
+      switch (data.eventType) {
+        case "PLAYBACK_COMMAND": {
+          switch (data.action) {
+            case "PLAY":
+              h.handlePlay();
+              break;
+            case "PAUSE":
+              h.handlePause();
+              break;
+            case "TOGGLE":
+              h.handleTogglePlayPause();
+              break;
+            case "NEXT":
+              h.handleNextTrack(true);
+              break;
+            case "PREVIOUS":
+              h.handlePrevTrack();
+              break;
+            case "SEEK":
+              if (typeof data.positionMs === "number") {
+                h.seekTo(data.positionMs / 1000);
+              }
+              break;
+            case "SET_VOLUME":
+              if (typeof data.volume === "number") {
+                h.changeVolume(data.volume > 1 ? data.volume / 100 : data.volume);
+              }
+              break;
+            case "SELECT_QUEUE_INDEX":
+              if (typeof data.queueIndex === "number") {
+                h.handlePlayFromQueue(data.queueIndex);
+              }
+              break;
+            case "TOGGLE_SHUFFLE":
+              h.toggleShuffle();
+              break;
+            case "CYCLE_REPEAT":
+              h.cycleRepeatMode();
+              break;
+          }
+          break;
+        }
+        case "OUTPUT_ROUTE": {
+          h.setOutputRoute(data.route);
+          break;
+        }
+        case "MOBILE_PROGRESS": {
+          const durSec =
+            data.durationMs > 0
+              ? data.durationMs / 1000
+              : currentTrackRef.current?.duration_seconds ?? 0;
+          h.applyRemoteProgress(
+            data.videoId,
+            data.positionMs / 1000,
+            durSec,
+            data.isPlaying
+          );
+          break;
+        }
+        case "MOBILE_TRACK_ENDED": {
+          if (
+            outputRouteRef.current === "MOBILE_PHONE" &&
+            currentTrackRef.current?.id === data.videoId
+          ) {
+            h.handleNextTrack(false);
+          }
+          break;
+        }
+        case "MOBILE_STREAM_ERROR": {
+          if (outputRouteRef.current === "MOBILE_PHONE") {
+            setErrorMessage(data.message || "Falha ao reproduzir faixa no celular.");
+          }
+          break;
+        }
+        case "ALL_CLIENTS_DISCONNECTED": {
+          outputRouteRef.current = "LOCAL_PC";
+          setOutputRouteState("LOCAL_PC");
+          h.handlePause();
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: { message: "Celular desconectado — reprodução pausada." },
+            })
+          );
+          break;
+        }
+      }
+    })
+      .then((fn) => {
+        if (cancelled) fn();
+        else unlistenEvents = fn;
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      unlistenClients?.();
+      unlistenEvents?.();
+    };
+  }, []);
+
+  // Publica snapshot autoritativo sempre que faixa, fila, rota, tema ou status mudarem
+  useEffect(() => {
+    const trackKey = `${outputRoute}:${currentTrack?.id ?? "none"}`;
+    const shouldTriggerPlay =
+      outputRoute === "MOBILE_PHONE" &&
+      Boolean(currentTrack?.id) &&
+      lastSyncedMobileTrackKeyRef.current !== trackKey;
+    lastSyncedMobileTrackKeyRef.current = trackKey;
+
+    const effectiveDurSec =
+      durationRef.current > 0
+        ? durationRef.current
+        : currentTrack?.duration_seconds ?? 0;
+
+    MobileHubService.syncState({
+      track: currentTrack,
+      queue: activeQueue,
+      currentQueueIndex,
+      isPlaying,
+      positionMs: Math.max(0, Math.round(currentTimeRef.current * 1000)),
+      durationMs: Math.max(0, Math.round(effectiveDurSec * 1000)),
+      volume,
+      isMuted,
+      isShuffle,
+      repeatMode,
+      accentTheme,
+      outputRoute,
+      triggerPlayTrack: shouldTriggerPlay,
+    });
+  }, [
+    currentTrack,
+    activeQueue,
+    currentQueueIndex,
+    isPlaying,
+    volume,
+    isMuted,
+    isShuffle,
+    repeatMode,
+    accentTheme,
+    outputRoute,
+    mobileHubInfo?.connectedClients.length,
+  ]);
+
+  // Mantém o scrubber do controle remoto sincronizado quando o áudio está no PC
+  useEffect(() => {
+    const connectedCount = mobileHubInfo?.connectedClients.length ?? 0;
+    if (connectedCount === 0 || outputRoute !== "LOCAL_PC" || !isPlaying) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      const effectiveDurSec =
+        durationRef.current > 0
+          ? durationRef.current
+          : currentTrackRef.current?.duration_seconds ?? 0;
+      MobileHubService.syncState({
+        track: currentTrackRef.current,
+        queue: activeQueueRef.current,
+        currentQueueIndex: currentQueueIndexRef.current,
+        isPlaying: isPlayingStateRef.current,
+        positionMs: Math.max(0, Math.round(currentTimeRef.current * 1000)),
+        durationMs: Math.max(0, Math.round(effectiveDurSec * 1000)),
+        volume,
+        isMuted,
+        isShuffle: isShuffleRef.current,
+        repeatMode: repeatModeRef.current,
+        accentTheme,
+        outputRoute: "LOCAL_PC",
+        triggerPlayTrack: false,
+      });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [mobileHubInfo?.connectedClients.length, outputRoute, isPlaying, volume, isMuted, accentTheme]);
+
   // 1. Pré-carregamento IMEDIATO da próxima faixa assim que a fila ou a faixa muda (latência zero no pulo manual)
   useEffect(() => {
     if (!NetworkService.isOnline()) return;
@@ -1109,6 +1420,12 @@ export function PlayerProvider({
       toggleAutoplayRadio,
       isMiniPlayer,
       toggleMiniPlayer,
+      outputRoute,
+      setOutputRoute,
+      mobileHubInfo,
+      isMobileHubModalOpen,
+      openMobileHubModal,
+      closeMobileHubModal,
       isNowPlayingOpen,
       isDrawerClosing,
       nowPlayingTab,
@@ -1161,6 +1478,12 @@ export function PlayerProvider({
       crossfadeSeconds,
       isAutoplayRadio,
       isMiniPlayer,
+      outputRoute,
+      setOutputRoute,
+      mobileHubInfo,
+      isMobileHubModalOpen,
+      openMobileHubModal,
+      closeMobileHubModal,
       isNowPlayingOpen,
       isDrawerClosing,
       nowPlayingTab,
@@ -1194,6 +1517,16 @@ export function PlayerProvider({
           position={contextMenuPosition}
           contextPlaylistId={contextMenuPlaylistId}
           onClose={closeContextMenu}
+        />
+
+        {/* Modal de Pareamento e Roteamento de Áudio do TetPlayer Mobile Hub (Fase 0) */}
+        <MobileHubModal
+          isOpen={isMobileHubModalOpen}
+          onClose={closeMobileHubModal}
+          hubInfo={mobileHubInfo}
+          outputRoute={outputRoute}
+          onSelectOutputRoute={setOutputRoute}
+          onHubInfoUpdated={setMobileHubInfo}
         />
       </PlaybackProgressProvider>
     </PlayerContext.Provider>
