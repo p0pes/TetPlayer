@@ -3,6 +3,7 @@ package com.tetplayer.mobile
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -146,6 +147,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = if (viewModel.uiState.value.lockPortraitOrientation) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
         enableEdgeToEdge()
         requestRuntimePermissionsIfNeeded()
         handleDeepLinkIntent(intent)
@@ -156,6 +162,14 @@ class MainActivity : ComponentActivity() {
             val authStatus by viewModel.authStatus.collectAsStateWithLifecycle()
             val view = LocalView.current
             val scope = rememberCoroutineScope()
+
+            LaunchedEffect(uiState.lockPortraitOrientation) {
+                requestedOrientation = if (uiState.lockPortraitOrientation) {
+                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                } else {
+                    ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                }
+            }
 
             var auroraPalette by remember { mutableStateOf(DefaultAuroraPalette) }
             var actionMenuTrack by remember { mutableStateOf<MobileTrack?>(null) }
@@ -510,6 +524,7 @@ class MainActivity : ComponentActivity() {
                             onSelectScrubberStyle = viewModel::setScrubberStyle,
                             onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,
                             onSelectMiniPlayerQuickAction = viewModel::setMiniPlayerQuickAction,
+                            onToggleLockPortrait = viewModel::setLockPortraitOrientation,
                             onDismiss = { showShellSettings = false },
                         )
                     }
@@ -914,6 +929,7 @@ private fun MiniPlayerDockHost(
         onTogglePlayPause = viewModel::togglePlayPause,
         onSkipNext = viewModel::skipNext,
         onSkipPrevious = viewModel::skipPrevious,
+        onStopPlayback = viewModel::stopPlayback,
         quickAction = uiState.miniPlayerQuickAction,
         isCurrentLiked = track.id in likedIds,
         onToggleLikeCurrent = { viewModel.toggleTrackLike(track) },
@@ -975,6 +991,7 @@ private fun NowPlayingOverlayHost(
             onSelectScrubberStyle = viewModel::setScrubberStyle,
             onSelectCrossfadeSeconds = viewModel::setCrossfadeSeconds,
             onSelectMiniPlayerQuickAction = viewModel::setMiniPlayerQuickAction,
+            onToggleLockPortrait = viewModel::setLockPortraitOrientation,
             onSetSleepTimerMinutes = viewModel::setSleepTimerMinutes,
             onSetSleepTimerEndOfTrack = viewModel::setSleepTimerEndOfTrack,
             onCancelSleepTimer = viewModel::cancelSleepTimer,

@@ -589,6 +589,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePlayPause() = coordinator.sendPlaybackCommand("TOGGLE")
+    fun stopPlayback() {
+        coordinator.stopPlaybackCompletely()
+        _catalogState.update { it.copy(isNowPlayingExpanded = false) }
+    }
     fun skipNext() = coordinator.sendPlaybackCommand("NEXT")
     fun skipPrevious() = coordinator.sendPlaybackCommand("PREVIOUS")
     fun seekTo(positionMs: Long) = coordinator.sendPlaybackCommand("SEEK", positionMs = positionMs)
@@ -607,6 +611,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setScrubberStyle(style: ScrubberStyle) = coordinator.setScrubberStyle(style)
     fun setCrossfadeSeconds(seconds: Int) = coordinator.setCrossfadeSeconds(seconds)
     fun setMiniPlayerQuickAction(action: MiniPlayerQuickAction) = coordinator.setMiniPlayerQuickAction(action)
+    fun setLockPortraitOrientation(locked: Boolean) = coordinator.setLockPortraitOrientation(locked)
     fun loadLyrics(forceRefresh: Boolean = false) = coordinator.loadLyricsForCurrentTrack(forceRefresh)
     fun retryStream() = coordinator.retryCurrentStream()
 

@@ -185,6 +185,7 @@ fun NowPlayingScreen(
     onSelectScrubberStyle: (ScrubberStyle) -> Unit = {},
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onSelectMiniPlayerQuickAction: (MiniPlayerQuickAction) -> Unit = {},
+    onToggleLockPortrait: (Boolean) -> Unit = {},
     onSetSleepTimerMinutes: (Int) -> Unit,
     onSetSleepTimerEndOfTrack: () -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -321,12 +322,16 @@ fun NowPlayingScreen(
                     }
 
                     if (uiState.isBluetoothAudioActive) {
-                        StatusBadge(
-                            icon = Icons.Rounded.BluetoothAudio,
-                            label = uiState.bluetoothDeviceName ?: "Bluetooth",
-                            active = true,
+                        Icon(
+                            imageVector = Icons.Rounded.BluetoothAudio,
+                            contentDescription = "Bluetooth conectado",
+                            tint = TetStatusEmerald,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(18.dp),
                         )
-                    } else if (!isPcHubMode && !isCurrentDownloaded) {
+                    }
+                    if (!isPcHubMode && !isCurrentDownloaded) {
                         Text(
                             text = (track?.album?.takeIf { it.isNotBlank() } ?: "TOCANDO AGORA").uppercase(),
                             fontSize = 11.sp,
@@ -335,7 +340,7 @@ fun NowPlayingScreen(
                             color = TetTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 6.dp),
+                            modifier = Modifier.padding(start = if (uiState.isBluetoothAudioActive) 2.dp else 6.dp),
                         )
                     }
                 }
@@ -921,6 +926,7 @@ fun NowPlayingScreen(
             onSelectScrubberStyle = onSelectScrubberStyle,
             onSelectCrossfadeSeconds = onSelectCrossfadeSeconds,
             onSelectMiniPlayerQuickAction = onSelectMiniPlayerQuickAction,
+            onToggleLockPortrait = onToggleLockPortrait,
             onDismiss = { showSettingsSheet = false },
         )
     }
@@ -939,6 +945,7 @@ fun SettingsBottomSheet(
     onSelectScrubberStyle: (ScrubberStyle) -> Unit = {},
     onSelectCrossfadeSeconds: (Int) -> Unit = {},
     onSelectMiniPlayerQuickAction: (MiniPlayerQuickAction) -> Unit = {},
+    onToggleLockPortrait: (Boolean) -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1169,6 +1176,22 @@ fun SettingsBottomSheet(
                 Switch(
                     checked = uiState.motionCoverEnabled,
                     onCheckedChange = onToggleMotionCover,
+                    colors = SwitchDefaults.colors(checkedTrackColor = tokens.primary),
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Bloquear rotação de tela", style = TetTypography.bodyMedium)
+                    Text("Mantém o app sempre na vertical (retrato)", style = TetTypography.bodySmall)
+                }
+                Switch(
+                    checked = uiState.lockPortraitOrientation,
+                    onCheckedChange = onToggleLockPortrait,
                     colors = SwitchDefaults.colors(checkedTrackColor = tokens.primary),
                 )
             }

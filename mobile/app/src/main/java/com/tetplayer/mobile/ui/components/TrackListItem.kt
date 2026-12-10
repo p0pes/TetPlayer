@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -215,7 +216,8 @@ fun TrackListItem(
 
 /**
  * MiniPlayer flutuante em vidro especular ("Liquid Glass") acoplado acima da barra flutuante.
- * - Suporta gesto horizontal (deslizar para trocar de faixa) e arrasto vertical contínuo 1:1 para expandir.
+ * - Suporta gesto horizontal (deslizar para trocar de faixa), arrasto para cima (expandir 1:1)
+ *   e arrasto para baixo (parar completamente a reprodução e dispensar o MiniPlayer).
  * - Botão rápido configurável (Próxima faixa ou Curtir).
  */
 @Composable
@@ -229,6 +231,7 @@ fun MiniPlayerBar(
     onTogglePlayPause: () -> Unit,
     onSkipNext: () -> Unit,
     onSkipPrevious: () -> Unit = {},
+    onStopPlayback: () -> Unit = {},
     quickAction: MiniPlayerQuickAction = MiniPlayerQuickAction.SKIP_NEXT,
     isCurrentLiked: Boolean = false,
     onToggleLikeCurrent: () -> Unit = {},
@@ -240,7 +243,9 @@ fun MiniPlayerBar(
     val tokens = LocalTetTokens.current
     val view = LocalView.current
     var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    var dragDownOffsetY by remember { mutableFloatStateOf(0f) }
     var dragUpAccumulator by remember { mutableFloatStateOf(0f) }
+    var verticalGestureMode by remember { mutableIntStateOf(0) } // 0 = livre, -1 = expandir, 1 = parar
 
     val animatedOffsetX by animateFloatAsState(
         targetValue = dragOffsetX,
@@ -250,6 +255,14 @@ fun MiniPlayerBar(
         ),
         label = "mini_swipe_x",
     )
+    val animatedOffsetY by animateFloatAsState(
+        targetValue = dragDownOffsetY,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "mini_swipe_down_y",
+    )
 
     Column(
         modifier = modifier
@@ -257,6 +270,10 @@ fun MiniPlayerBar(
             .padding(horizontal = 12.dp, vertical = 4.dp)
             .graphicsLayer {
                 translationX = animatedOffsetX
+                translationY = animatedOffsetY
+                if (animatedOffsetY > 0.5f) {
+                    alpha = (1f - animatedOffsetY / 170f).coerceIn(0.22f, 1f)
+                }
             }
             .tetGlassSurface(
                 shape = RoundedCornerShape(14.dp),
@@ -285,25 +302,57 @@ fun MiniPlayerBar(
             }
             .pointerInput(track.id, onDragExpandDelta != null) {
                 detectVerticalDragGestures(
+                    onDragStart = {
+                        verticalGestureMode = 0
+                        dragUpAccumulator = 0f
+                    },
                     onDragEnd = {
-                        if (onDragExpandEnd != null) {
-                            onDragExpandEnd()
-                        } else if (dragUpAccumulator < -55f) {
-                            TetHaptics.gestureSnap(view)
-                            onExpand()
+                        when (verticalGestureMode) {
+                            1 -> {
+                                if (dragDownOffsetY > 75f) {
+                                    TetHaptics.gestureSnap(view)
+                                    dragDownOffsetY = 0f
+                                    onStopPlayback()
+                                } else {
+                                    dragDownOffsetY = 0f
+                                }
+                            }
+                            -1 -> {
+                                if (onDragExpandEnd != null) {
+                                    onDragExpandEnd()
+                                } else if (dragUpAccumulator < -55f) {
+                                    TetHaptics.gestureSnap(view)
+                                    onExpand()
+                                }
+                            }
                         }
+                        verticalGestureMode = 0
                         dragUpAccumulator = 0f
                     },
                     onDragCancel = {
-                        onDragExpandEnd?.invoke()
+                        if (verticalGestureMode == -1) {
+                            onDragExpandEnd?.invoke()
+                        }
+                        dragDownOffsetY = 0f
                         dragUpAccumulator = 0f
+                        verticalGestureMode = 0
                     },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        if (onDragExpandDelta != null) {
-                            onDragExpandDelta(dragAmount)
-                        } else {
-                            dragUpAccumulator += dragAmount
+                        if (verticalGestureMode == 0 && kotlin.math.abs(dragAmount) > 1.5f) {
+                            verticalGestureMode = if (dragAmount > 0f) 1 else -1
+                        }
+                        when (verticalGestureMode) {
+                            1 -> {
+                                dragDownOffsetY = (dragDownOffsetY + dragAmount).coerceIn(0f, 180f)
+                            }
+                            -1 -> {
+                                if (onDragExpandDelta != null) {
+                                    onDragExpandDelta(dragAmount)
+                                } else {
+                                    dragUpAccumulator += dragAmount
+                                }
+                            }
                         }
                     },
                 )

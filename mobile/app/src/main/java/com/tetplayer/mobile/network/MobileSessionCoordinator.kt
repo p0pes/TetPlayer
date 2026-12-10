@@ -138,6 +138,7 @@ class MobileSessionCoordinator private constructor(context: Context) {
             scrubberStyle = preferences.getScrubberStyle(),
             crossfadeSeconds = preferences.getCrossfadeSeconds(),
             miniPlayerQuickAction = preferences.getMiniPlayerQuickAction(),
+            lockPortraitOrientation = preferences.isPortraitLocked(),
         )
     )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
@@ -1755,6 +1756,47 @@ class MobileSessionCoordinator private constructor(context: Context) {
     fun setMiniPlayerQuickAction(action: MiniPlayerQuickAction) {
         preferences.setMiniPlayerQuickAction(action)
         _uiState.update { it.copy(miniPlayerQuickAction = action) }
+    }
+
+    fun setLockPortraitOrientation(locked: Boolean) {
+        preferences.setPortraitLocked(locked)
+        _uiState.update { it.copy(lockPortraitOrientation = locked) }
+    }
+
+    fun stopPlaybackCompletely() {
+        persistQueueJob?.cancel()
+        standaloneLoadJob?.cancel()
+        standaloneRadioJob?.cancel()
+        prebufferJob?.cancel()
+        lyricsFetchJob?.cancel()
+        cancelSleepTimer()
+
+        val wasPcHub = _uiState.value.playbackMode == PlaybackMode.PC_HUB &&
+            _uiState.value.connectionStatus == ConnectionStatus.CONNECTED
+        if (wasPcHub) {
+            sendPlaybackCommand("PAUSE")
+        }
+
+        _engineDirectives.tryEmit(EngineDirective.Stop)
+        lastLoadedStreamTrackId = null
+        standaloneOriginalQueue = emptyList()
+        preferences.clearStandaloneQueueSnapshot()
+        _positionMs.value = 0L
+        lastLyricsTrackId = null
+        _lyricsState.value = MobileLyricsUiState.Idle
+
+        _uiState.update {
+            it.copy(
+                currentTrack = null,
+                queue = emptyList(),
+                currentQueueIndex = -1,
+                isPlaying = false,
+                isBuffering = false,
+                durationMs = 0L,
+                prebufferedTrackId = null,
+                streamErrorMessage = null,
+            )
+        }
     }
 
     private fun sendJson(payload: JsonObject) {

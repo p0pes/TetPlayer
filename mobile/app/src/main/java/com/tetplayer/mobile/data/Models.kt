@@ -290,6 +290,7 @@ data class PlayerUiState(
     val scrubberStyle: ScrubberStyle = ScrubberStyle.SQUIGGLY,
     val crossfadeSeconds: Int = 0,
     val miniPlayerQuickAction: MiniPlayerQuickAction = MiniPlayerQuickAction.SKIP_NEXT,
+    val lockPortraitOrientation: Boolean = true,
     val lastSkipDirection: Int = 1,
     val prebufferedTrackId: String? = null,
     val outputRoute: OutputRoute = OutputRoute.LOCAL_PC,

@@ -104,6 +104,12 @@ class HubPreferences(context: Context) {
         prefs.edit().putString(KEY_MINI_QUICK_ACTION, action.wire).apply()
     }
 
+    fun isPortraitLocked(): Boolean = prefs.getBoolean(KEY_LOCK_PORTRAIT, true)
+
+    fun setPortraitLocked(locked: Boolean) {
+        prefs.edit().putBoolean(KEY_LOCK_PORTRAIT, locked).apply()
+    }
+
     fun saveStandaloneQueueSnapshot(
         queue: List<MobileTrack>,
         currentIndex: Int,
@@ -187,6 +193,7 @@ class HubPreferences(context: Context) {
         private const val KEY_SCRUBBER_STYLE = "scrubber_style_v1"
         private const val KEY_CROSSFADE_SECONDS = "crossfade_seconds_v1"
         private const val KEY_MINI_QUICK_ACTION = "mini_quick_action_v1"
+        private const val KEY_LOCK_PORTRAIT = "lock_portrait_v1"
         private const val KEY_SAVED_QUEUE = "standalone_queue_v1"
         private const val KEY_RECENT_SEARCHES = "recent_searches_v1"
     }
