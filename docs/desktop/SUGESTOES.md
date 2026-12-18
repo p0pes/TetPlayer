@@ -16,7 +16,7 @@
    - [Eixo 5: Curadoria, Biblioteca & Playlists Inteligentes](#eixo-5-curadoria-biblioteca--playlists-inteligentes)
    - [Eixo 6: Ecossistema, Integrações Sociais & Modo Offline](#eixo-6-ecossistema-integrações-sociais--modo-offline)
 4. [Matriz de Priorização (Impacto × Esforço) & Roadmap Visual](#4-matriz-de-priorização-impacto--esforço--roadmap-visual)
-5. [Histórico Consolidado: 61 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-61-funcionalidades-e-otimizações-concluídas)
+5. [Histórico Consolidado: 62 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-62-funcionalidades-e-otimizações-concluídas)
 6. [Plano Diretor de Minimalismo, Despoluição Visual & Redução de Cliques (*Clean UI/UX Overhaul*)](#6-plano-diretor-de-minimalismo-despoluição-visual--redução-de-cliques-clean-uiux-overhaul)
 
 ---
@@ -69,7 +69,7 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 ## 3. Catálogo de Sugestões Ativas em Destaque (Organizado por 6 Eixos Estratégicos)
 
 > [!NOTE]
-> Esta seção destaca **exclusivamente as 21 propostas ativas** que ainda precisam ser implementadas, com numeração sequencial saneada e categorizada por eixo técnico. Todas as funcionalidades já concluídas foram promovidas para a [Seção 5 (Histórico Consolidado)](#5-histórico-consolidado-61-funcionalidades-e-otimizações-concluídas).
+> Esta seção destaca **exclusivamente as 22 propostas ativas** que ainda precisam ser implementadas, com numeração sequencial saneada e categorizada por eixo técnico. Todas as funcionalidades já concluídas foram promovidas para a [Seção 5 (Histórico Consolidado)](#5-histórico-consolidado-62-funcionalidades-e-otimizações-concluídas).
 
 ---
 
@@ -140,6 +140,17 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
   - Pressionar `F11` (ou clicar no botão `Maximize2` na gaveta) oculta a `Sidebar`, a `TitleBar` e as bordas secundárias, expandindo o `NowPlayingDrawer` para 100% do monitor.
   - À esquerda, a capa do álbum (em modo *Motion 3D* ou *Vinil*) em grande escala com o nome da faixa e artista; à direita, as letras sincronizadas em tipografia ampliada para leitura à distância.
   - O cursor do mouse e os controles inferiores desaparecem automaticamente após 3 segundos de inatividade (*auto-hide HUD*).
+
+---
+
+#### 2.5 Evolução da Experiência de Vídeo na Gaveta (Aspect Ratio Dinâmico, Contraparte MV Oficial & Tela Cheia)
+* **Prioridade:** `[Média]` | **Esforço:** `[Baixo / Médio]`
+* **Status:** `[Em Aberto]` 💡
+* **Descrição:**
+  Expandir o alternador funcional **Música / Vídeo** já entregue em [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx) e [`NowPlayingVideo.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingVideo.tsx) com:
+  - **Aspect Ratio Dinâmico & Layout Adaptativo:** Usar `video_width` e `video_height` retornados em `StreamInfo` (e `videoWidth`/`videoHeight` do `<video>`) para adaptar suavemente a moldura a vídeos 16:9, 4:3, 1:1 ou verticais, além de opção de expandir o vídeo para o painel inteiro ou tela cheia.
+  - **Resolução de Contraparte MV Oficial (`counterpart`):** Consultar o endpoint `next` do YouTube Music quando a faixa atual for um *Art Track* (faixa de álbum com capa estática) para oferecer troca opcional para o videoclipe oficial (OMV) correspondente.
+  - **Seletor de Qualidade de Vídeo & Picture-in-Picture:** Permitir escolher resolução máxima (480p / 720p / 1080p) em `SettingsModal` e acionar Picture-in-Picture nativo (`requestPictureInPicture()`) para continuar assistindo fora da gaveta.
 
 ---
 
@@ -369,10 +380,10 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-## 5. Histórico Consolidado: 61 Funcionalidades e Otimizações Concluídas
+## 5. Histórico Consolidado: 62 Funcionalidades e Otimizações Concluídas
 
 > [!NOTE]
-> Todos os **61 itens** listados abaixo foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
+> Todos os **62 itens** listados abaixo foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
 
 ### Resumo Rápido por Marcos de Versão
 
@@ -386,7 +397,7 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-### Detalhamento Completo dos 61 Itens Concluídos
+### Detalhamento Completo dos 62 Itens Concluídos
 
 #### 1. Modularização de `App.tsx` em Componentes e Custom Hooks
 * **Status:** `[Implementado e Validado]` ✅
@@ -726,6 +737,17 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
   - Backend Rust realizando streaming e gravação direta dos arquivos de áudio (`.opus` / `.m4a`) com feedback de progresso e comandos IPC rápidos.
   - `useYouTubePlayer` com verificação primária offline: se a música estiver no disco, ela toca instantaneamente através de Blob URL em ~5ms sem consumir rede.
   - Coleção "Músicas Baixadas" na barra lateral e biblioteca, crachá visual de download concluído nas faixas e botões de baixar/remover em todos os menus.
+
+---
+
+#### 62. Alternância Música / Vídeo na Gaveta Expandida (`NowPlayingDrawer` & `NowPlayingVideo`)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src/services/audioEngine.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/audioEngine.ts), [`desktop/src/types/index.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/types/index.ts), [`desktop/src/context/PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx), [`desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx) e [`desktop/src/components/NowPlayingDrawer/NowPlayingVideo.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingVideo.tsx).
+* **Implementação Concluída:**
+  - Extração opcional do melhor stream direto de vídeo (`video_stream_url`, `video_mime_type`, `video_width`, `video_height`) no mesmo payload de `get_stream_info` em `ytm.rs`, priorizando 480p–720p H.264 (`avc1`)/VP9 com fallback para `streamingData.formats` muxado.
+  - Botão deslizante minimalista estilo YouTube Music (`Música` / `Vídeo`) acelerado 100% por GPU (`translate3d`) posicionado no painel esquerdo do `NowPlayingDrawer`, substituindo a capa (`MotionCover`) pelo vídeo sincronizado sem interromper o áudio atual (`AudioEngine` ou IFrame).
+  - Componente isolado `NowPlayingVideo` com `<video muted>` travado ao relógio real de áudio via `getExactPlaybackTime()`, barramento direto `subscribePlaybackSync` (0ms em seek/play/pause), correção suave de micro-drift por PLL (`playbackRate` ±6% em `rAF` sem stutter), modo *warm-pause* (alternância Música ↔ Vídeo instantânea mantendo o buffer aquecido a 0% de CPU enquanto a gaveta estiver aberta), palco de altura estável com crossfade 100% GPU (`opacity`/`transform`) sem pulo de layout, retry com `forceRefresh` antes de fallback para IFrame mudo e estados de *Loading*, *Empty*, *Offline* e *Error*.
+  - Desmontagem automática ao fechar a gaveta ou retornar para `Música`, liberando imediatamente decodificação de vídeo, CPU e memória.
 
 
 ---

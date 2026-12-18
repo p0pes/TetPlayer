@@ -101,7 +101,14 @@ export interface PlaybackStats {
 
 export type RepeatMode = "off" | "all" | "one";
 export type NowPlayingTab = "queue" | "lyrics";
+export type NowPlayingMediaMode = "music" | "video";
 export type ActiveTab = "library" | "search" | "stats";
+
+export interface PlaybackSyncEvent {
+  type: "seek" | "play" | "pause";
+  time: number;
+  isPlaying: boolean;
+}
 
 export interface YouTubePlayerEvent {
   data: number;
@@ -121,6 +128,7 @@ export interface YouTubePlayerInstance {
   getPlayerState: () => number;
   getCurrentTime: () => number;
   getDuration: () => number;
+  destroy?: () => void;
 }
 
 export interface YouTubeNamespace {

@@ -12,7 +12,7 @@ import React, {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Track, RepeatMode, NowPlayingTab } from "../types";
+import { Track, RepeatMode, NowPlayingTab, NowPlayingMediaMode, PlaybackSyncEvent } from "../types";
 import { useYouTubePlayer, PLAYER_TIME_STORAGE_KEY } from "../hooks/useYouTubePlayer";
 import { useAuroraColor, prefetchArtworkColors } from "../hooks/useAuroraColor";
 import { prefetchStreamInfo } from "../services/streamCache";
@@ -70,6 +70,10 @@ interface PlayerContextType {
   isNowPlayingOpen: boolean;
   isDrawerClosing: boolean;
   nowPlayingTab: NowPlayingTab;
+  nowPlayingMediaMode: NowPlayingMediaMode;
+  setNowPlayingMediaMode: (mode: NowPlayingMediaMode) => void;
+  getExactPlaybackTime: () => number;
+  subscribePlaybackSync: (listener: (event: PlaybackSyncEvent) => void) => () => void;
   showLyrics: boolean;
   showPastTracks: boolean;
   setShowPastTracks: React.Dispatch<React.SetStateAction<boolean>>;
@@ -222,6 +226,10 @@ export function PlayerProvider({
   const [isDrawerClosing, setIsDrawerClosing] = useState(false);
   const closeDrawerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [nowPlayingTab, setNowPlayingTabState] = useState<NowPlayingTab>("lyrics");
+  const [nowPlayingMediaMode, setNowPlayingMediaModeState] = useState<NowPlayingMediaMode>("music");
+  const setNowPlayingMediaMode = useCallback((mode: NowPlayingMediaMode) => {
+    setNowPlayingMediaModeState(mode);
+  }, []);
   const [showLyrics, setShowLyrics] = useState(false);
   const [showPastTracks, setShowPastTracks] = useState(true);
 
@@ -309,6 +317,8 @@ export function PlayerProvider({
     restartCurrentTrack,
     silenceLocalForRemote,
     applyRemoteProgress,
+    getExactPlaybackTime,
+    subscribePlaybackSync,
   } = useYouTubePlayer({
     crossfadeSeconds,
     outputRoute,
@@ -1429,6 +1439,10 @@ export function PlayerProvider({
       isNowPlayingOpen,
       isDrawerClosing,
       nowPlayingTab,
+      nowPlayingMediaMode,
+      setNowPlayingMediaMode,
+      getExactPlaybackTime,
+      subscribePlaybackSync,
       showLyrics,
       showPastTracks,
       setShowPastTracks,
@@ -1487,6 +1501,10 @@ export function PlayerProvider({
       isNowPlayingOpen,
       isDrawerClosing,
       nowPlayingTab,
+      nowPlayingMediaMode,
+      setNowPlayingMediaMode,
+      getExactPlaybackTime,
+      subscribePlaybackSync,
       showLyrics,
       showPastTracks,
       pastTracks,

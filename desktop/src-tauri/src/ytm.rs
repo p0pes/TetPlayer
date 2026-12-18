@@ -150,6 +150,14 @@ pub struct StreamInfo {
     pub bitrate: Option<u64>,
     pub mime_type: Option<String>,
     pub loudness_db: Option<f64>,
+    #[serde(default)]
+    pub video_stream_url: Option<String>,
+    #[serde(default)]
+    pub video_mime_type: Option<String>,
+    #[serde(default)]
+    pub video_width: Option<u32>,
+    #[serde(default)]
+    pub video_height: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -664,6 +672,79 @@ fn extract_stream_info_from_player_json(json_val: &Value, video_id: &str) -> Opt
     let mime_type = best["mimeType"].as_str().map(|s| s.to_string());
     let bitrate = best["bitrate"].as_u64();
 
+    // Seleciona o melhor stream de vídeo adaptativo (priorizando H.264/VP9 480p-720p leve com decodificação HW)
+    let mut video_formats: Vec<&Value> = formats
+        .iter()
+        .filter(|f| {
+            let mime = f["mimeType"].as_str().unwrap_or("");
+            mime.starts_with("video/")
+                && f.get("url")
+                    .and_then(|u| u.as_str())
+                    .map(|u| !u.is_empty())
+                    .unwrap_or(false)
+        })
+        .collect();
+
+    let video_score = |f: &&Value| -> (i64, i64, u64) {
+        let h = f["height"].as_u64().unwrap_or(0) as i64;
+        let res_score = if (480..=720).contains(&h) {
+            4000 + h
+        } else if (721..=1080).contains(&h) {
+            3000 - (h - 720)
+        } else if (300..=479).contains(&h) {
+            2000 + h
+        } else if h > 0 {
+            1000 + h
+        } else {
+            0
+        };
+
+        let mime = f["mimeType"].as_str().unwrap_or("").to_lowercase();
+        let codec_score = if mime.contains("avc1") {
+            3
+        } else if mime.contains("vp9") {
+            2
+        } else if mime.contains("av01") {
+            0
+        } else {
+            1
+        };
+
+        let v_bitrate = f["bitrate"].as_u64().unwrap_or(0);
+        (res_score, codec_score, v_bitrate)
+    };
+
+    video_formats.sort_by(|a, b| video_score(b).cmp(&video_score(a)));
+
+    // Fallback para formato progressivo muxado (ex: itag 18) caso não haja vídeo adaptativo
+    let chosen_video: Option<&Value> = video_formats.first().copied().or_else(|| {
+        json_val["streamingData"]["formats"]
+            .as_array()
+            .and_then(|muxed| {
+                muxed.iter().find(|f| {
+                    let mime = f["mimeType"].as_str().unwrap_or("");
+                    mime.starts_with("video/")
+                        && f.get("url")
+                            .and_then(|u| u.as_str())
+                            .map(|u| !u.is_empty())
+                            .unwrap_or(false)
+                })
+            })
+    });
+
+    let video_stream_url = chosen_video
+        .and_then(|v| v["url"].as_str())
+        .map(|s| s.to_string());
+    let video_mime_type = chosen_video
+        .and_then(|v| v["mimeType"].as_str())
+        .map(|s| s.to_string());
+    let video_width = chosen_video
+        .and_then(|v| v["width"].as_u64())
+        .and_then(|w| u32::try_from(w).ok());
+    let video_height = chosen_video
+        .and_then(|v| v["height"].as_u64())
+        .and_then(|h| u32::try_from(h).ok());
+
     // Extrai loudnessDb (Item 1.3 - ReplayGain / Normalizacao Real de Volume)
     let loudness_db = json_val["playerConfig"]["audioConfig"]["loudnessDb"]
         .as_f64()
@@ -683,6 +764,10 @@ fn extract_stream_info_from_player_json(json_val: &Value, video_id: &str) -> Opt
         bitrate,
         mime_type,
         loudness_db,
+        video_stream_url,
+        video_mime_type,
+        video_width,
+        video_height,
     })
 }
 
@@ -3811,6 +3896,96 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_extract_stream_info_prefers_720p_avc1_video_and_muxed_fallback() {
+        let player_json = serde_json::json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": {
+                "title": "Test Video",
+                "author": "Test Artist",
+                "lengthSeconds": "215"
+            },
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 251,
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "bitrate": 160000,
+                        "url": "https://example.googlevideo.com/audio251"
+                    },
+                    {
+                        "itag": 399,
+                        "mimeType": "video/mp4; codecs=\"av01.0.08M.08\"",
+                        "bitrate": 1200000,
+                        "width": 1920,
+                        "height": 1080,
+                        "url": "https://example.googlevideo.com/video_av01_1080"
+                    },
+                    {
+                        "itag": 136,
+                        "mimeType": "video/mp4; codecs=\"avc1.4d401f\"",
+                        "bitrate": 900000,
+                        "width": 1280,
+                        "height": 720,
+                        "url": "https://example.googlevideo.com/video_avc1_720"
+                    },
+                    {
+                        "itag": 247,
+                        "mimeType": "video/webm; codecs=\"vp9\"",
+                        "bitrate": 950000,
+                        "width": 1280,
+                        "height": 720,
+                        "url": "https://example.googlevideo.com/video_vp9_720"
+                    }
+                ]
+            }
+        });
+
+        let info = extract_stream_info_from_player_json(&player_json, "abc12345678")
+            .expect("deveria extrair StreamInfo");
+        assert_eq!(info.stream_url, "https://example.googlevideo.com/audio251");
+        assert_eq!(
+            info.video_stream_url.as_deref(),
+            Some("https://example.googlevideo.com/video_avc1_720")
+        );
+        assert_eq!(info.video_width, Some(1280));
+        assert_eq!(info.video_height, Some(720));
+
+        // Fallback para formats muxado quando não há adaptive video
+        let muxed_only_json = serde_json::json!({
+            "playabilityStatus": { "status": "OK" },
+            "videoDetails": { "title": "Muxed", "author": "Artist" },
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "itag": 140,
+                        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                        "bitrate": 128000,
+                        "url": "https://example.googlevideo.com/audio140"
+                    }
+                ],
+                "formats": [
+                    {
+                        "itag": 18,
+                        "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                        "width": 640,
+                        "height": 360,
+                        "url": "https://example.googlevideo.com/muxed18"
+                    }
+                ]
+            }
+        });
+
+        let muxed_info = extract_stream_info_from_player_json(&muxed_only_json, "mux12345678")
+            .expect("deveria extrair fallback muxado");
+        assert_eq!(
+            muxed_info.video_stream_url.as_deref(),
+            Some("https://example.googlevideo.com/muxed18")
+        );
+        assert_eq!(muxed_info.video_width, Some(640));
+        assert_eq!(muxed_info.video_height, Some(360));
+    }
+
     #[tokio::test]
     async fn test_get_stream_info_real() {
         // IPs de data centers de CI (GitHub Actions/Azure) sofrem bloqueio anti-bot no YouTube
@@ -3833,5 +4008,17 @@ mod tests {
             .await
             .unwrap();
         assert!(dl_resp.status().is_success() || dl_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
+
+        if let Some(video_url) = &stream.video_stream_url {
+            let v_resp = DOWNLOAD_CLIENT
+                .get(video_url)
+                .header("Range", "bytes=0-1000")
+                .header("Accept-Encoding", "identity")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36")
+                .send()
+                .await
+                .unwrap();
+            assert!(v_resp.status().is_success() || v_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
+        }
     }
 }

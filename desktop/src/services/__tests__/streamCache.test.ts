@@ -59,5 +59,56 @@ describe("StreamCache (Cache e Prefetch Instantâneo de Streams)", () => {
     await fetchStreamInfoCached("sync_vid");
     expect(getCachedStreamInfo("sync_vid")).toEqual(mockStream);
   });
+
+  it("deve popular o cache mesmo quando o timeout do chamador expira antes da resposta IPC", async () => {
+    const lateStream = {
+      video_id: "late_vid",
+      title: "Late Song",
+      artist: "Late Artist",
+      stream_url: "https://example.com/late.opus",
+      video_stream_url: "https://example.com/late.mp4",
+    };
+
+    let resolveInvoke!: (val: typeof lateStream) => void;
+    (invoke as unknown as ReturnType<typeof vi.fn>).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveInvoke = resolve;
+        })
+    );
+
+    const timedOut = await fetchStreamInfoCached("late_vid", 20);
+    expect(timedOut).toBeNull();
+    expect(getCachedStreamInfo("late_vid")).toBeNull();
+
+    // IPC conclui posteriormente em background e deve hidratar o cache automaticamente
+    resolveInvoke(lateStream);
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(getCachedStreamInfo("late_vid")).toEqual(lateStream);
+  });
+
+  it("deve ignorar cache antigo quando forceRefresh for true", async () => {
+    const oldStream = {
+      video_id: "refresh_vid",
+      title: "Song",
+      artist: "Artist",
+      stream_url: "https://example.com/old.opus",
+      video_stream_url: "https://example.com/old.mp4",
+    };
+    const freshStream = {
+      ...oldStream,
+      video_stream_url: "https://example.com/fresh.mp4",
+    };
+
+    (invoke as unknown as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(oldStream)
+      .mockResolvedValueOnce(freshStream);
+
+    expect(await fetchStreamInfoCached("refresh_vid")).toEqual(oldStream);
+    expect(await fetchStreamInfoCached("refresh_vid", 1000, true)).toEqual(freshStream);
+    expect(invoke).toHaveBeenCalledTimes(2);
+    expect(getCachedStreamInfo("refresh_vid")).toEqual(freshStream);
+  });
 });
 

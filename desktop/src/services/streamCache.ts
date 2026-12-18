@@ -41,53 +41,62 @@ export function getCachedStreamInfo(videoId: string): StreamInfo | null {
 
 /**
  * Busca informações de stream nativo com cache em memória e timeout resiliente.
- * Se já estiver em cache, resolve em 0ms sem qualquer chamada de rede.
+ * Se já estiver em cache (e forceRefresh = false), resolve em 0ms sem chamada de rede.
+ * Mesmo se o timeout do chamador expirar antes da resposta IPC, o resultado que chegar
+ * em seguida ainda popula o cache em memória para consultas futuras em 0ms.
  */
 export async function fetchStreamInfoCached(
   videoId: string,
-  timeoutMs = 650
+  timeoutMs = 650,
+  forceRefresh = false
 ): Promise<StreamInfo | null> {
   if (!videoId) return null;
 
-  const cachedStream = getCachedStreamInfo(videoId);
-  if (cachedStream) {
-    return cachedStream;
+  if (forceRefresh) {
+    memoryStreamCache.delete(videoId);
+    inFlightRequests.delete(videoId);
+  } else {
+    const cachedStream = getCachedStreamInfo(videoId);
+    if (cachedStream) {
+      return cachedStream;
+    }
   }
 
-  // Deduplicação: se já existe requisição em voo (ex: disparada pelo prefetch), reutiliza
-  if (inFlightRequests.has(videoId)) {
-    return inFlightRequests.get(videoId)!;
-  }
-
-  const promise = (async () => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    try {
-      const invokePromise = invoke<StreamInfo | null>("get_stream_info", { videoId });
-      // Evita unhandled rejection caso o invoke rejeite após o timeout vencer o Promise.race
-      invokePromise.catch(() => {});
-
-      const timeoutPromise = new Promise<null>((resolve) => {
-        timeoutId = setTimeout(() => resolve(null), timeoutMs);
+  // Deduplicação real: compartilha a chamada IPC em voo e garante que o resultado popule o cache
+  let basePromise = inFlightRequests.get(videoId);
+  if (!basePromise) {
+    const createdPromise = invoke<StreamInfo | null>("get_stream_info", { videoId })
+      .then((res) => {
+        if (res) {
+          setStreamCacheEntry(videoId, res);
+        }
+        return res;
+      })
+      .catch((err) => {
+        console.warn("[StreamCache] Falha ao obter stream direto:", err);
+        return null;
+      })
+      .finally(() => {
+        if (inFlightRequests.get(videoId) === createdPromise) {
+          inFlightRequests.delete(videoId);
+        }
       });
 
-      const res = await Promise.race([invokePromise, timeoutPromise]);
-      if (res) {
-        setStreamCacheEntry(videoId, res);
-      }
-      return res;
-    } catch (err) {
-      console.warn("[StreamCache] Falha ao obter stream direto:", err);
-      return null;
-    } finally {
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-      }
-      inFlightRequests.delete(videoId);
-    }
-  })();
+    inFlightRequests.set(videoId, createdPromise);
+    basePromise = createdPromise;
+  }
 
-  inFlightRequests.set(videoId, promise);
-  return promise;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const timeoutPromise = new Promise<null>((resolve) => {
+      timeoutId = setTimeout(() => resolve(null), timeoutMs);
+    });
+    return await Promise.race([basePromise, timeoutPromise]);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
 }
 
 /**
@@ -97,8 +106,8 @@ export function prefetchStreamInfo(videoId?: string | null): void {
   if (!videoId || getCachedStreamInfo(videoId) !== null || inFlightRequests.has(videoId)) {
     return;
   }
-  // Dá um timeout generoso para background prefetch (3s) para garantir resolução
-  fetchStreamInfoCached(videoId, 3000).catch(() => {});
+  // Timeout generoso para background prefetch (5s) garantindo resolução completa de áudio e vídeo
+  fetchStreamInfoCached(videoId, 5000).catch(() => {});
 }
 
 /**

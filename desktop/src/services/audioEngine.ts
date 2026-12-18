@@ -19,6 +19,10 @@ export interface StreamInfo {
   bitrate?: number;
   mime_type?: string;
   loudness_db?: number | null;
+  video_stream_url?: string | null;
+  video_mime_type?: string | null;
+  video_width?: number | null;
+  video_height?: number | null;
 }
 
 interface DeckState {
