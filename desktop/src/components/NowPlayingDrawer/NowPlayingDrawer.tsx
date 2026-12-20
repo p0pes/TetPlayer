@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   ListMusic,
+  Maximize2,
   Mic2,
+  Minimize2,
   PanelRightClose,
   PanelRightOpen,
   Sliders,
@@ -43,6 +45,7 @@ export function NowPlayingDrawer() {
   );
   const [isVideoFrameReady, setIsVideoFrameReady] = useState(false);
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(true);
+  const [isLyricsFocusMode, setIsLyricsFocusMode] = useState(false);
 
   useEffect(() => {
     setIsVideoFrameReady(false);
@@ -56,9 +59,17 @@ export function NowPlayingDrawer() {
     }
   }, [resolvedVideoId, nowPlayingMediaMode]);
 
+  useEffect(() => {
+    if (nowPlayingTab !== "lyrics" && isLyricsFocusMode) {
+      setIsLyricsFocusMode(false);
+    }
+  }, [nowPlayingTab, isLyricsFocusMode]);
+
   const isVideoMode = nowPlayingMediaMode === "video";
+  const isFocusActive = isSidePanelOpen && nowPlayingTab === "lyrics" && isLyricsFocusMode;
   const shouldMountVideo =
-    isVideoMode || (Boolean(resolvedVideoId) && warmVideoTrackId === resolvedVideoId);
+    !isFocusActive &&
+    (isVideoMode || (Boolean(resolvedVideoId) && warmVideoTrackId === resolvedVideoId));
   const isShowingVideoSurface = isVideoMode && isVideoFrameReady;
 
   const handleSwitchToMusic = useCallback(() => {
@@ -69,12 +80,25 @@ export function NowPlayingDrawer() {
     (tab: NowPlayingTab) => {
       setNowPlayingTab(tab);
       setIsSidePanelOpen(true);
+      if (tab !== "lyrics") {
+        setIsLyricsFocusMode(false);
+      }
     },
     [setNowPlayingTab]
   );
 
   const toggleSidePanel = useCallback(() => {
-    setIsSidePanelOpen((prev) => !prev);
+    setIsSidePanelOpen((prev) => {
+      if (prev) {
+        setIsLyricsFocusMode(false);
+      }
+      return !prev;
+    });
+  }, []);
+
+  const toggleLyricsFocusMode = useCallback(() => {
+    setIsSidePanelOpen(true);
+    setIsLyricsFocusMode((prev) => !prev);
   }, []);
 
   const handleMediaToggleKeyDown = useCallback(
@@ -87,11 +111,18 @@ export function NowPlayingDrawer() {
     [nowPlayingMediaMode, setNowPlayingMediaMode]
   );
 
-  // Largura adaptativa da coluna direita: mais generosa em Letras para leitura limpa, compacta na Fila
-  const sidePanelWidthClass =
-    nowPlayingTab === "lyrics"
-      ? "lg:w-[430px] xl:w-[500px] 2xl:w-[560px]"
-      : "lg:w-[370px] xl:w-[410px] 2xl:w-[430px]";
+  // Largura adaptativa da coluna direita:
+  // - Modo Foco nas Letras: 100% da gaveta (karaokê limpo com 0% CPU no palco esquerdo)
+  // - Modo Música + Letras: 52–56% para tipografia grande e confortável sem espaço morto
+  // - Modo Vídeo + Letras: preserva 16:9 amplo no vídeo com painel lateral de letras bem legível
+  // - Fila: largura compacta equilibrada
+  const sidePanelLayoutClass = isFocusActive
+    ? "w-full h-full flex-1"
+    : nowPlayingTab === "lyrics"
+    ? isVideoMode
+      ? "w-full h-[50%] lg:h-full lg:w-[440px] xl:w-[520px] 2xl:w-[580px] shrink-0"
+      : "w-full h-[54%] lg:h-full lg:w-[52%] xl:w-[55%] 2xl:w-[56%] lg:max-w-[960px] shrink-0"
+    : "w-full h-[46%] lg:h-full lg:w-[370px] xl:w-[410px] 2xl:w-[430px] shrink-0";
 
   return (
     <div
@@ -100,6 +131,7 @@ export function NowPlayingDrawer() {
       }`}
     >
       {/* PALCO ESQUERDO (Mídia: Alternador [Música | Vídeo] direto sobre a Capa/Vídeo + Metadados limpos) */}
+      {!isFocusActive && (
       <div className="flex-1 min-w-0 min-h-0 px-5 py-5 sm:px-8 sm:py-6 lg:px-10 lg:py-6 flex flex-col items-center justify-center relative overflow-hidden bg-gradient-to-b from-[#10121a]/85 to-[#0a0b10]/95">
         {/* Camadas Radiantes de Aurora */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
@@ -327,12 +359,23 @@ export function NowPlayingDrawer() {
           </div>
         </div>
       </div>
+      )}
 
       {/* COLUNA LATERAL DIREITA UNIFICADA: Header próprio ([Fila | Letras] + utilitários) diretamente sobre o conteúdo */}
       {isSidePanelOpen && (
         <div
-          className={`w-full h-[46%] lg:h-full ${sidePanelWidthClass} shrink-0 flex flex-col min-h-0 overflow-hidden relative bg-[#0c0e15] border-t lg:border-t-0 lg:border-l border-white/[0.06]`}
+          className={`${sidePanelLayoutClass} flex flex-col min-h-0 overflow-hidden relative bg-[#0c0e15] ${
+            isFocusActive ? "" : "border-t lg:border-t-0 lg:border-l border-white/[0.06]"
+          }`}
         >
+          {/* Halo Aurora sutil apenas no Modo Foco nas Letras (contraste alto para leitura) */}
+          {isFocusActive && (
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+              <div className="w-[520px] h-[520px] rounded-full aurora-cover-aura-1 blur-[110px] opacity-40 pointer-events-none" />
+              <div className="w-[680px] h-[680px] rounded-full aurora-cover-aura-2 blur-[140px] opacity-30 pointer-events-none" />
+            </div>
+          )}
+
           {/* Cabeçalho do Painel Lateral: Abas alinhadas diretamente sobre Fila/Letras + controles compactos */}
           <div className="h-14 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0d0f16]/90 backdrop-blur-md z-20">
             {/* Abas Fila / Letras com indicador deslizante GPU (translate3d) */}
@@ -396,7 +439,29 @@ export function NowPlayingDrawer() {
               </button>
             </div>
 
-            {/* Utilitários compactos do painel: Crossfade, Modo Teatro, Fechar */}
+            {/* Chip discreto da faixa atual no Modo Foco nas Letras */}
+            {isFocusActive && currentTrack && (
+              <div className="hidden sm:flex items-center gap-2.5 min-w-0 max-w-[44%] px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.06]">
+                {currentTrack.artwork_url && (
+                  <img
+                    src={currentTrack.artwork_url}
+                    alt={currentTrack.title}
+                    className="w-6 h-6 rounded-md object-cover shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex items-center gap-1.5 text-xs">
+                  <span className="font-semibold text-white truncate">{currentTrack.title}</span>
+                  <span className="text-[#5e6479] shrink-0" aria-hidden="true">
+                    •
+                  </span>
+                  <span className="text-[var(--accent-text)] font-medium truncate">
+                    {currentTrack.artist}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Utilitários compactos do painel: Crossfade, Modo Foco (Letras), Modo Teatro, Fechar */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
@@ -415,16 +480,45 @@ export function NowPlayingDrawer() {
                 </span>
               </button>
 
-              <button
-                type="button"
-                onClick={toggleSidePanel}
-                aria-pressed={false}
-                aria-label="Modo teatro: ocultar painel de fila e letras"
-                title="Modo Teatro (ocultar painel lateral)"
-                className="w-8 h-8 rounded-lg bg-[#141722] hover:bg-white/10 border border-[#232735] text-[#8c91a4] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-              >
-                <PanelRightClose className="w-4 h-4" />
-              </button>
+              {nowPlayingTab === "lyrics" && (
+                <button
+                  type="button"
+                  onClick={toggleLyricsFocusMode}
+                  aria-pressed={isFocusActive}
+                  aria-label={
+                    isFocusActive ? "Sair do modo foco nas letras" : "Modo foco nas letras"
+                  }
+                  title={
+                    isFocusActive
+                      ? "Sair do Modo Foco nas Letras"
+                      : "Modo Foco nas Letras (expandir karaokê)"
+                  }
+                  className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+                    isFocusActive
+                      ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)]"
+                      : "bg-[#141722] hover:bg-white/10 border-[#232735] text-[#8c91a4] hover:text-white"
+                  }`}
+                >
+                  {isFocusActive ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+
+              {!isFocusActive && (
+                <button
+                  type="button"
+                  onClick={toggleSidePanel}
+                  aria-pressed={false}
+                  aria-label="Modo teatro: ocultar painel de fila e letras"
+                  title="Modo Teatro (ocultar painel lateral)"
+                  className="w-8 h-8 rounded-lg bg-[#141722] hover:bg-white/10 border border-[#232735] text-[#8c91a4] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                >
+                  <PanelRightClose className="w-4 h-4" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -441,9 +535,13 @@ export function NowPlayingDrawer() {
           {/* Conteúdo do Painel Lateral (Fila ou Letras) */}
           <div
             key={nowPlayingTab}
-            className="flex-1 flex flex-col min-h-0 overflow-hidden animate-view-fade"
+            className="flex-1 flex flex-col min-h-0 overflow-hidden animate-view-fade relative z-10"
           >
-            {nowPlayingTab === "queue" ? <QueueView /> : <LyricsView />}
+            {nowPlayingTab === "queue" ? (
+              <QueueView />
+            ) : (
+              <LyricsView isFocusMode={isFocusActive} isVideoMode={isVideoMode} />
+            )}
           </div>
         </div>
       )}

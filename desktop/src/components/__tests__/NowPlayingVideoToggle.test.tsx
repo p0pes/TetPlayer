@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { NowPlayingDrawer } from "../NowPlayingDrawer/NowPlayingDrawer";
 import { NowPlayingVideo } from "../NowPlayingDrawer/NowPlayingVideo";
-import { NowPlayingMediaMode, PlaybackSyncEvent, Track } from "../../types";
+import { NowPlayingMediaMode, NowPlayingTab, PlaybackSyncEvent, Track } from "../../types";
 
 const mockTrack: Track = {
   id: "vid_12345678",
@@ -15,6 +15,7 @@ const mockTrack: Track = {
 };
 
 let mockMediaMode: NowPlayingMediaMode = "music";
+let mockNowPlayingTab: NowPlayingTab = "queue";
 let mockActiveVideoId: string | null = mockTrack.id;
 let mockPlaybackTime = 42.5;
 const syncListeners = new Set<(event: PlaybackSyncEvent) => void>();
@@ -39,7 +40,7 @@ const fetchStreamInfoCachedMock = vi.fn();
 vi.mock("../../context/PlayerContext", () => ({
   usePlayer: () => ({
     currentTrack: mockTrack,
-    nowPlayingTab: "queue",
+    nowPlayingTab: mockNowPlayingTab,
     setNowPlayingTab: setNowPlayingTabMock,
     nowPlayingMediaMode: mockMediaMode,
     setNowPlayingMediaMode: setNowPlayingMediaModeMock,
@@ -62,7 +63,9 @@ vi.mock("../QueueView/QueueView", () => ({
 }));
 
 vi.mock("../LyricsView/LyricsView", () => ({
-  LyricsView: () => <div data-testid="lyrics-view-mock" />,
+  LyricsView: ({ isFocusMode }: { isFocusMode?: boolean }) => (
+    <div data-testid="lyrics-view-mock" data-focus-mode={String(Boolean(isFocusMode))} />
+  ),
 }));
 
 vi.mock("../Visualizer/SpectrumVisualizer", () => ({
@@ -87,6 +90,7 @@ vi.mock("../../services/network", () => ({
 describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo", () => {
   beforeEach(() => {
     mockMediaMode = "music";
+    mockNowPlayingTab = "queue";
     mockActiveVideoId = mockTrack.id;
     mockPlaybackTime = 42.5;
     mockIsOnline = true;
@@ -462,5 +466,27 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
     expect(screen.getByTestId("video-paused-poster")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Reproduzir vídeo de Mesmerizer/i }));
     expect(togglePlayMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("ativa e desativa o Modo Foco nas Letras ocultando o palco de mídia lateral", () => {
+    mockNowPlayingTab = "lyrics";
+    render(<NowPlayingDrawer />);
+
+    expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "false");
+    expect(screen.getByRole("tablist", { name: /Alternar entre música e vídeo/i })).toBeInTheDocument();
+
+    const focusBtn = screen.getByRole("button", { name: /Modo foco nas letras/i });
+    fireEvent.click(focusBtn);
+
+    expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "true");
+    expect(
+      screen.queryByRole("tablist", { name: /Alternar entre música e vídeo/i })
+    ).not.toBeInTheDocument();
+
+    const exitFocusBtn = screen.getByRole("button", { name: /Sair do modo foco nas letras/i });
+    fireEvent.click(exitFocusBtn);
+
+    expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "false");
+    expect(screen.getByRole("tablist", { name: /Alternar entre música e vídeo/i })).toBeInTheDocument();
   });
 });

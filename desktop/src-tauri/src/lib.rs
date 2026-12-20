@@ -19,7 +19,7 @@ use ytm::{
     remove_track_from_playlist as api_remove_track_from_playlist,
     edit_playlist_metadata as api_edit_playlist_metadata, delete_playlist as api_delete_playlist,
     reorder_playlist_track as api_reorder_playlist_track, like_track as api_like_track, unlike_track as api_unlike_track,
-    fetch_lyrics, romanize_lyrics_lines, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
+    fetch_lyrics_with_duration, romanize_lyrics_lines, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
     get_radio_tracks as fetch_radio_tracks, get_stream_info as fetch_stream_info,
     get_video_counterpart as fetch_video_counterpart,
     get_user_playlists as fetch_user_playlists, get_user_albums as fetch_user_albums,
@@ -479,9 +479,10 @@ async fn get_track_lyrics(
     title: String,
     artist: String,
     video_id: String,
+    duration_seconds: Option<f64>,
 ) -> Result<LyricsData, String> {
     let session = state.read_session();
-    fetch_lyrics(&session, &title, &artist, &video_id).await
+    fetch_lyrics_with_duration(&session, &title, &artist, &video_id, duration_seconds).await
 }
 
 #[tauri::command]

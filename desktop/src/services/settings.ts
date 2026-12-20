@@ -1,6 +1,7 @@
 export type PlaylistEnqueueMode = "replace" | "append";
 export type VisualizerStyle = "bars" | "blocks" | "gradient" | "pulse" | "wave";
 export type CloseAction = "tray" | "exit";
+export type LyricsFontSize = "sm" | "md" | "lg" | "xl";
 export type AccentTheme =
   | "chameleon"
   | "ruby"
@@ -165,6 +166,8 @@ export interface AppSettings {
   visualizerStyle: VisualizerStyle;
   reducedMotion: boolean;
   romajiLyricsEnabled: boolean;
+  lyricsFontSize: LyricsFontSize;
+  estimatedLyricsSyncEnabled: boolean;
 
   // Aba 4: Sistema & Janela
   closeAction: CloseAction;
@@ -182,6 +185,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   visualizerStyle: "bars",
   reducedMotion: false,
   romajiLyricsEnabled: false,
+  lyricsFontSize: "md",
+  estimatedLyricsSyncEnabled: true,
   closeAction: "tray",
 };
 

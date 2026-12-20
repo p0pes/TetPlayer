@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 const CJK_OR_KANA_REGEX = /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF]/;
 const MAX_MEMORY_ENTRIES = 80;
-const DB_CACHE_PREFIX = "tetplayer_romaji_v1_";
+const DB_CACHE_PREFIX = "tetplayer_romaji_v3_";
 
 const memoryRomajiCache = new Map<string, string[]>();
 

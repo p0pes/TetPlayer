@@ -1,4 +1,4 @@
-# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.3.0)
+# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.4.0)
 
 > **Escopo do Documento:** Planejamento estratégico de produto, pesquisa comparativa de mercado (Plexamp, Cider 2, Roon, Namida, Foobar2000, Pear Desktop / `th-ch/youtube-music`, Spotify e Apple Music), propostas de identidade visual exclusiva, inovações de áudio DSP via Web Audio API e histórico consolidado de engenharia do **TetPlayer Desktop** (Tauri v2 + Rust + React 19 + TypeScript + Tailwind CSS).
 
@@ -6,7 +6,7 @@
 
 ## 📑 Índice Navegável
 
-1. [Visão Geral da Arquitetura Atual (Estado da Arte v2.3.0)](#1-visão-geral-da-arquitetura-atual-estado-da-arte-v230)
+1. [Visão Geral da Arquitetura Atual (Estado da Arte v2.4.0)](#1-visão-geral-da-arquitetura-atual-estado-da-arte-v240)
 2. [Pesquisa de Mercado Comparativa & Benchmarking](#2-pesquisa-de-mercado-comparativa--benchmarking)
 3. [Catálogo de Sugestões Ativas em Destaque (Organizado por 6 Eixos Estratégicos)](#3-catálogo-de-sugestões-ativas-em-destaque-organizado-por-6-eixos-estratégicos)
    - [Eixo 1: Motor de Áudio, DSP & Qualidade Sonora Audiófila](#eixo-1-motor-de-áudio-dsp--qualidade-sonora-audiófila)
@@ -16,12 +16,12 @@
    - [Eixo 5: Curadoria, Biblioteca & Playlists Inteligentes](#eixo-5-curadoria-biblioteca--playlists-inteligentes)
    - [Eixo 6: Ecossistema, Integrações Sociais & Modo Offline](#eixo-6-ecossistema-integrações-sociais--modo-offline)
 4. [Matriz de Priorização (Impacto × Esforço) & Roadmap Visual](#4-matriz-de-priorização-impacto--esforço--roadmap-visual)
-5. [Histórico Consolidado: 72 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-72-funcionalidades-e-otimizações-concluídas)
+5. [Histórico Consolidado: 73 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-73-funcionalidades-e-otimizações-concluídas)
 6. [Plano Diretor de Minimalismo, Despoluição Visual & Redução de Cliques (*Clean UI/UX Overhaul*)](#6-plano-diretor-de-minimalismo-despoluição-visual--redução-de-cliques-clean-uiux-overhaul)
 
 ---
 
-## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.3.0)
+## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.4.0)
 
 O TetPlayer Desktop evoluiu de um cliente leve para uma plataforma multimídia desktop madura, combinando a leveza nativa do **Tauri v2 + Rust** com uma interface **React 19** otimizada para monitores de alta taxa de atualização (**144 FPS**).
 
@@ -180,7 +180,7 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 * **Contexto:**
   Grande parte das bibliotecas modernas no YouTube Music inclui faixas em japonês (ex: *Kikuo, DECO*27, ryo/supercell, Hatsune Miku, Kasane Teto, Ado, YOASOBI*) e coreano.
 * **Estado Atual:**
-  - **Romanização `[あ→A Romaji]` *(Implementado e Validado ✅)*:** Comando nativo Rust `romanize_lyrics` usando análise morfológica Viterbi offline (`lindera` v7.4.2 + `embed-ipadic` inicializado via `OnceLock`, convertendo Kanji contextual, conjugações verbais e partículas `は→wa`/`へ→e`/`を→o` + Romanização Revisada do Coreano Hangul), cache em 2 camadas (memória LRU + SQLite `app_cache`) em [`romaji.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/romaji.ts) e sub-linhas tipográficas limpas em [`LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx).
+  - **Romanização `[あ→A Romaji]` *(Implementado e Validado ✅)*:** Comando nativo Rust `romanize_lyrics` com pipeline offline de **5 camadas** (furigana inline `宇宙(そら)` + normalização full-width → análise morfológica Viterbi `lindera` v7.4.2 + `embed-ipadic` via `OnceLock` → glossário de compostos modernos/Vocaloid + desambiguação contextual e sufixo contador `話 → -wa` → espaçamento natural por POS/lookahead → Hepburn com *sokuon*/`n'` inter-token e Hangul), cache em 2 camadas (memória LRU + SQLite `app_cache`, chave `tetplayer_romaji_v3_`) em [`romaji.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/romaji.ts) e sub-linhas tipográficas escaláveis em [`LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx).
   - **Tradução Bilíngue `[Traduzir]` *(Em Aberto)*:** Tradução contextual para português abaixo de cada verso com cache no SQLite local.
 
 ---
@@ -426,7 +426,7 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-## 5. Histórico Consolidado: 72 Funcionalidades e Otimizações Concluídas
+## 5. Histórico Consolidado: 73 Funcionalidades e Otimizações Concluídas
 
 > [!NOTE]
 > Todos os **72 itens** listados abaixo foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
@@ -846,7 +846,15 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 #### 72. Romanização Automática (Romaji & Hangul) 100% Offline nas Letras (`lindera` IPADIC — Item 3.2 parcial)
 * **Status:** `[Implementado e Validado]` ✅
 * **Localização:** [`desktop/src-tauri/Cargo.toml`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/Cargo.toml), [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/romaji.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/romaji.ts) e [`desktop/src/components/LyricsView/LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx).
-* **Implementação Concluída:** Analisador morfológico Viterbi offline em Rust (`lindera` v7.4.2 + `embed-ipadic` com inicialização preguiçosa `OnceLock` e `spawn_blocking`), convertendo Kanji contextual, conjugações verbais, partículas (`は→wa`, `へ→e`, `を→o`) e Hangul coreano para Romaji em ~1ms sem rede, com cache em 2 camadas (LRU memória + SQLite) e toggle **`[あ→A Romaji]`** persistente em `LyricsView`.
+* **Implementação Concluída:** Analisador morfológico Viterbi offline em Rust (`lindera` v7.4.2 + `embed-ipadic` com inicialização preguiçosa `OnceLock` e `spawn_blocking`), convertendo Kanji contextual, conjugações verbais, *sokuon* entre tokens, partículas (`は→wa`, `へ→e`, `を→o`) e Hangul coreano para Romaji em ~1ms sem rede, com cache em 2 camadas (LRU memória + SQLite) e toggle **`[あ→A Romaji]`** persistente em `LyricsView`.
+
+#### 73. Letras Ampliadas, Modo Foco Karaokê, Motor Multi-Fonte Sincronizado & Sincronia Estimada com Calibração em 1 Clique
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/estimatedLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/estimatedLyrics.ts), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts), [`desktop/src/hooks/useLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useLyrics.ts), [`desktop/src/components/LyricsView/LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx) e [`desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx).
+* **Implementação Concluída:**
+  - **Tipografia & Layout:** Escala de fonte ampliada em `LyricsView` com seletor rápido persistente **`A−` / `A+`** (`sm` / `md` / `lg` / `xl`), proporção inteligente da gaveta (`52–56%` no modo Música; `440–580px` no modo Vídeo) e **Modo Foco nas Letras** (`Maximize2` / `Minimize2`) expandindo as letras para 100% centralizado (`max-w-4xl`, 0% CPU no palco esquerdo).
+  - **Motor Multi-Fonte de Letras Sincronizadas (Rust):** Normalização inteligente com candidatos bilíngues (`build_title_candidates` removendo `(part. ...)`, `(feat. ...)` e colchetes), ranking LRCLIB com duração e prioridade para `syncedLyrics`, **YouTube Music Timed Lyrics** (`ANDROID_MUSIC` → `MPLYt_...` → `timedLyricsData`) e fallback **NetEase Cloud Music LRC**.
+  - **Sincronia Estimada & Calibração em 1 Clique:** Motor ponderado por densidade silábica (CJK/Kana vs. Latino) e pausas de estrofe (`estimatedLyrics.ts`) para faixas sem timestamps oficiais, permitindo clicar no verso cantado no momento para ancorar e re-interpolar o restante da faixa, ajuste fino `−1s` / `+1s`, persistência por faixa no `localStorage` e toggle rápido **`Sincronia estimada`** ↔ **`Texto fixo`**.
 
 
 ---

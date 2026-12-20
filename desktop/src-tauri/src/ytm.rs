@@ -2218,104 +2218,408 @@ fn parse_playlist_panel_item(item: &Value) -> Option<Track> {
     })
 }
 
-fn clean_track_title(raw: &str) -> String {
-    let mut cleaned = raw.to_string();
-    let garbage = [
-        "(Official Music Video)",
-        "(Official Video)",
-        "(Official Audio)",
-        "(Official Visualizer)",
-        "(Music Video)",
-        "(Official)",
-        "(Audio)",
-        "(Visualizer)",
-        "(Clip)",
-        "(Lyric Video)",
-        "(Lyrics)",
-        "[Official Music Video]",
-        "[Official Video]",
-        "[Official Audio]",
-        "[Music Video]",
-        "[Official]",
-        "[MV]",
-        "[HD]",
-        "[HQ]",
-        "[4K]",
-    ];
-    for g in garbage {
-        cleaned = cleaned.replace(g, "");
+fn strip_parenthetical_tags(input: &str) -> String {
+    let mut result = String::with_capacity(input.len());
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+
+    while i < chars.len() {
+        let ch = chars[i];
+        let close = match ch {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '（' => Some('）'),
+            '【' => Some('】'),
+            _ => None,
+        };
+
+        if let Some(close_ch) = close {
+            if let Some(rel_end) = chars[i + 1..].iter().position(|&c| c == close_ch) {
+                let inner: String = chars[i + 1..i + 1 + rel_end].iter().collect();
+                let lower = inner.trim().to_lowercase();
+                let is_noise = lower.starts_with("part.")
+                    || lower.starts_with("part ")
+                    || lower.starts_with("feat.")
+                    || lower.starts_with("feat ")
+                    || lower.starts_with("ft.")
+                    || lower.starts_with("ft ")
+                    || lower.starts_with("featuring ")
+                    || lower.starts_with("with ")
+                    || lower.contains("official")
+                    || lower.contains("music video")
+                    || lower.contains("lyric video")
+                    || lower.contains("visualizer")
+                    || lower == "mv"
+                    || lower == "pv"
+                    || lower == "hd"
+                    || lower == "hq"
+                    || lower == "4k"
+                    || lower == "audio"
+                    || lower == "video"
+                    || lower == "lyrics"
+                    || lower == "clip"
+                    || lower == "ver."
+                    || lower == "full ver."
+                    || lower == "short ver.";
+
+                if is_noise {
+                    i += rel_end + 2;
+                    continue;
+                }
+            }
+        }
+
+        result.push(ch);
+        i += 1;
     }
-    if let Some(pos) = cleaned.find(" - Official") {
-        cleaned.truncate(pos);
+
+    result.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn clean_track_title(raw: &str) -> String {
+    let mut cleaned = strip_parenthetical_tags(raw);
+    for suffix in [" - Official", " - Topic", " | Official"] {
+        if let Some(pos) = cleaned.to_lowercase().find(&suffix.to_lowercase()) {
+            cleaned.truncate(pos);
+        }
     }
     cleaned.trim().to_string()
 }
 
-pub async fn fetch_lyrics(
-    session: &AuthSession,
-    track_title: &str,
-    artist_name: &str,
-    video_id: &str,
-) -> Result<LyricsData, String> {
-    let client = &HTTP_CLIENT;
-    let lrclib_timeout = std::time::Duration::from_secs(6);
+/// Gera variações de título para maximizar acerto de letras sincronizadas em títulos bilíngues
+/// (ex: "私、日常 - Dear Everyday (part. ChimaMachita)" -> ["私、日常 - Dear Everyday", "私、日常", "Dear Everyday"])
+fn build_title_candidates(raw: &str) -> Vec<String> {
+    let cleaned = clean_track_title(raw);
+    let mut candidates = Vec::new();
 
-    let cleaned_title = clean_track_title(track_title);
+    if !cleaned.is_empty() {
+        candidates.push(cleaned.clone());
+    }
 
-    // 1. Try LRCLIB exact get
-    let lrclib_res = client
-        .get("https://lrclib.net/api/get")
-        .timeout(lrclib_timeout)
-        .query(&[
-            ("track_name", cleaned_title.as_str()),
-            ("artist_name", artist_name),
-        ])
-        .header(
-            USER_AGENT,
-            "TetPlayer/1.0 (https://github.com/p0pes/TetPlayer)",
-        )
-        .send()
-        .await;
-
-    if let Ok(resp) = lrclib_res {
-        if resp.status().is_success() {
-            if let Ok(data) = resp.json::<Value>().await {
-                let synced = data["syncedLyrics"].as_str().map(|s| s.to_string());
-                let plain = data["plainLyrics"].as_str().map(|s| s.to_string());
-                if synced.is_some() || plain.is_some() {
-                    return Ok(LyricsData {
-                        synced,
-                        plain,
-                        source: "LRCLIB".to_string(),
-                    });
-                }
+    for sep in [" - ", " / ", " | ", " — ", " – ", "／"] {
+        if let Some((left, right)) = cleaned.split_once(sep) {
+            let l = left.trim().to_string();
+            let r = right.trim().to_string();
+            if l.chars().count() >= 2 && !candidates.iter().any(|c| c.eq_ignore_ascii_case(&l)) {
+                candidates.push(l);
+            }
+            if r.chars().count() >= 2 && !candidates.iter().any(|c| c.eq_ignore_ascii_case(&r)) {
+                candidates.push(r);
             }
         }
     }
 
-    // 2. Try LRCLIB search query
-    let query_param = format!("{} {}", cleaned_title, artist_name);
-    let search_res = client
-        .get("https://lrclib.net/api/search")
-        .timeout(lrclib_timeout)
-        .query(&[("q", query_param.as_str())])
-        .header(
-            USER_AGENT,
-            "TetPlayer/1.0 (https://github.com/p0pes/TetPlayer)",
-        )
-        .send()
-        .await;
+    candidates
+}
 
-    if let Ok(resp) = search_res {
-        if resp.status().is_success() {
-            if let Ok(data) = resp.json::<Value>().await {
-                if let Some(arr) = data.as_array() {
-                    for item in arr {
-                        let synced = item["syncedLyrics"].as_str().map(|s| s.to_string());
-                        let plain = item["plainLyrics"].as_str().map(|s| s.to_string());
-                        if synced.is_some() || plain.is_some() {
-                            return Ok(LyricsData {
+fn has_valid_lrc_timestamps(lrc: &str) -> bool {
+    let mut count = 0usize;
+    for line in lrc.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if let Some(close_idx) = trimmed.find(']') {
+                let tag = &trimmed[1..close_idx];
+                let text = trimmed[close_idx + 1..].trim();
+                if !text.is_empty() {
+                    if let Some((mm, ss)) = tag.split_once(':') {
+                        if mm.chars().all(|c| c.is_ascii_digit())
+                            && !mm.is_empty()
+                            && ss.chars().take(2).all(|c| c.is_ascii_digit())
+                        {
+                            count += 1;
+                            if count >= 3 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+fn strip_lrc_timestamps_to_plain(lrc: &str) -> String {
+    let mut out = Vec::new();
+    for line in lrc.lines() {
+        let mut rest = line.trim();
+        while rest.starts_with('[') {
+            if let Some(end) = rest.find(']') {
+                rest = rest[end + 1..].trim_start();
+            } else {
+                break;
+            }
+        }
+        if !rest.is_empty() {
+            out.push(rest);
+        }
+    }
+    out.join("\n")
+}
+
+fn format_ms_to_lrc_tag(ms: u64) -> String {
+    let total_cs = ms / 10;
+    let cs = total_cs % 100;
+    let total_secs = total_cs / 100;
+    let secs = total_secs % 60;
+    let mins = total_secs / 60;
+    format!("[{:02}:{:02}.{:02}]", mins, secs, cs)
+}
+
+/// Extrai letras sincronizadas oficiais do YouTube Music (`timedLyricsData` via ANDROID_MUSIC).
+fn extract_ytm_timed_lyrics_lrc(v: &Value) -> Option<(String, String)> {
+    if let Some(arr) = v.get("timedLyricsData").and_then(|d| d.as_array()) {
+        let mut lrc_lines = Vec::new();
+        let mut plain_lines = Vec::new();
+        for cue in arr {
+            let line_text = cue
+                .get("lyricLine")
+                .and_then(|t| t.as_str())
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if line_text.is_empty() {
+                continue;
+            }
+            let start_ms = cue
+                .get("cueRange")
+                .and_then(|r| r.get("startTimeMilliseconds"))
+                .and_then(|v| {
+                    v.as_u64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
+                });
+            if let Some(ms) = start_ms {
+                lrc_lines.push(format!("{}{}", format_ms_to_lrc_tag(ms), line_text));
+                plain_lines.push(line_text.to_string());
+            }
+        }
+        if lrc_lines.len() >= 3 {
+            return Some((lrc_lines.join("\n"), plain_lines.join("\n")));
+        }
+    }
+
+    if let Some(obj) = v.as_object() {
+        for (_, val) in obj {
+            if let Some(res) = extract_ytm_timed_lyrics_lrc(val) {
+                return Some(res);
+            }
+        }
+    } else if let Some(arr) = v.as_array() {
+        for item in arr {
+            if let Some(res) = extract_ytm_timed_lyrics_lrc(item) {
+                return Some(res);
+            }
+        }
+    }
+    None
+}
+
+fn normalize_lyrics_match_text(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut prev_space = true;
+    for ch in input.chars() {
+        let lower_iter = ch.to_lowercase();
+        for lc in lower_iter {
+            if lc.is_alphanumeric() || lc == 'ー' || contains_cjk_or_kana(&lc.to_string()) {
+                out.push(lc);
+                prev_space = false;
+            } else if !prev_space {
+                out.push(' ');
+                prev_space = true;
+            }
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Avalia se o título retornado por uma fonte externa (LRCLIB / NetEase) realmente corresponde
+/// a algum dos candidatos de título da faixa atual. Retorna `None` quando não há correspondência confiável.
+fn score_title_match(candidate_title: &str, query_candidates: &[String]) -> Option<i32> {
+    let cand_norm = normalize_lyrics_match_text(&strip_parenthetical_tags(candidate_title));
+    if cand_norm.is_empty() {
+        return None;
+    }
+    let cand_compact: String = cand_norm.chars().filter(|c| !c.is_whitespace()).collect();
+    if cand_compact.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<i32> = None;
+
+    for raw_q in query_candidates {
+        let q_norm = normalize_lyrics_match_text(raw_q);
+        let q_compact: String = q_norm.chars().filter(|c| !c.is_whitespace()).collect();
+        if q_compact.is_empty() {
+            continue;
+        }
+
+        let score = if cand_compact == q_compact {
+            Some(75)
+        } else if (cand_compact.contains(&q_compact) || q_compact.contains(&cand_compact))
+            && q_compact.chars().count() >= 2
+            && cand_compact.chars().count() >= 2
+        {
+            let min_len = cand_compact.chars().count().min(q_compact.chars().count()) as f32;
+            let max_len = cand_compact.chars().count().max(q_compact.chars().count()) as f32;
+            if min_len / max_len >= 0.45 {
+                Some(50)
+            } else {
+                None
+            }
+        } else {
+            let q_words: Vec<&str> = q_norm.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+            let c_words: Vec<&str> = cand_norm.split_whitespace().filter(|w| w.chars().count() >= 2).collect();
+            if !q_words.is_empty() && !c_words.is_empty() {
+                let matches = q_words.iter().filter(|w| c_words.contains(w)).count();
+                let denom = q_words.len().max(c_words.len()) as f32;
+                if (matches as f32) / denom >= 0.6 {
+                    Some(30)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+
+        if let Some(s) = score {
+            best = Some(best.map_or(s, |prev| prev.max(s)));
+        }
+    }
+
+    best
+}
+
+fn artists_loosely_match(cand_artist: &str, target_artist: &str) -> bool {
+    let cand_norm = normalize_lyrics_match_text(cand_artist);
+    let target_norm = normalize_lyrics_match_text(target_artist);
+    if cand_norm.is_empty() || target_norm.is_empty() {
+        return false;
+    }
+    if cand_norm == target_norm
+        || cand_norm.contains(&target_norm)
+        || target_norm.contains(&cand_norm)
+    {
+        return true;
+    }
+    let target_tokens: Vec<&str> = target_norm
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    !target_tokens.is_empty() && target_tokens.iter().any(|t| cand_norm.contains(t))
+}
+
+/// Avalia um candidato retornado pelo LRCLIB exigindo match real de título, compatibilidade de duração
+/// e priorizando `syncedLyrics` sem aceitar falsos positivos de outras faixas.
+fn score_lrclib_candidate(
+    item: &Value,
+    candidates: &[String],
+    artist_name: &str,
+    duration_seconds: Option<f64>,
+) -> Option<(i32, Option<String>, Option<String>)> {
+    let synced = item["syncedLyrics"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && has_valid_lrc_timestamps(s));
+    let plain = item["plainLyrics"]
+        .as_str()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    if synced.is_none() && plain.is_none() {
+        return None;
+    }
+
+    // Match de título obrigatório para evitar letras de músicas completamente diferentes
+    let cand_title = item["trackName"].as_str().unwrap_or("");
+    let title_score = score_title_match(cand_title, candidates)?;
+
+    let mut score: i32 = title_score + if synced.is_some() { 80 } else { 15 };
+
+    let mut artist_matched = false;
+    if !artist_name.trim().is_empty() {
+        let cand_artist = item["artistName"].as_str().unwrap_or("");
+        if artists_loosely_match(cand_artist, artist_name) {
+            score += 45;
+            artist_matched = true;
+        } else if !cand_artist.trim().is_empty() {
+            score -= 35;
+        }
+    }
+
+    let mut duration_close = false;
+    if let (Some(target_dur), Some(cand_dur)) = (duration_seconds, item["duration"].as_f64()) {
+        if target_dur > 10.0 && cand_dur > 10.0 {
+            let diff = (target_dur - cand_dur).abs();
+            if diff <= 5.0 {
+                score += 35;
+                duration_close = true;
+            } else if diff <= 15.0 {
+                score += 15;
+                duration_close = true;
+            } else if diff > 35.0 {
+                // Duração incompatível (> 35s de diferença): rejeita falso positivo
+                return None;
+            }
+        }
+    }
+
+    // Se temos artista e ele não bateu, exige título exato + duração próxima para aceitar
+    if !artist_name.trim().is_empty() && !artist_matched && !(title_score >= 70 && duration_close) {
+        return None;
+    }
+
+    let min_threshold = if synced.is_some() { 130 } else { 65 };
+    if score < min_threshold {
+        return None;
+    }
+
+    Some((score, synced, plain))
+}
+
+async fn fetch_lrclib_lyrics(
+    candidates: &[String],
+    artist_name: &str,
+    duration_seconds: Option<f64>,
+) -> Option<LyricsData> {
+    let client = &HTTP_CLIENT;
+    let lrclib_timeout = std::time::Duration::from_secs(5);
+    let ua = "TetPlayer/2.3 (https://github.com/p0pes/TetPlayer)";
+    let artist_clean = artist_name.trim();
+
+    let mut best_plain_fallback: Option<LyricsData> = None;
+
+    // 1. Exact GET para os candidatos principais (prioriza synced imediatamente)
+    for title_cand in candidates.iter().take(2) {
+        let mut query_params: Vec<(&str, String)> = vec![
+            ("track_name", title_cand.clone()),
+            ("artist_name", artist_clean.to_string()),
+        ];
+        if let Some(dur) = duration_seconds.filter(|d| *d > 10.0) {
+            query_params.push(("duration", format!("{}", dur.round() as u64)));
+        }
+
+        if let Ok(resp) = client
+            .get("https://lrclib.net/api/get")
+            .timeout(lrclib_timeout)
+            .query(&query_params)
+            .header(USER_AGENT, ua)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(data) = resp.json::<Value>().await {
+                    if let Some((_, synced, plain)) =
+                        score_lrclib_candidate(&data, candidates, artist_clean, duration_seconds)
+                    {
+                        if synced.is_some() {
+                            return Some(LyricsData {
                                 synced,
+                                plain,
+                                source: "LRCLIB".to_string(),
+                            });
+                        } else if best_plain_fallback.is_none() && plain.is_some() {
+                            best_plain_fallback = Some(LyricsData {
+                                synced: None,
                                 plain,
                                 source: "LRCLIB".to_string(),
                             });
@@ -2326,15 +2630,282 @@ pub async fn fetch_lyrics(
         }
     }
 
-    // 3. Fallback to YouTube Music lyrics
-    if !video_id.is_empty() {
-        if let Ok(Some(plain_lyrics)) = fetch_ytm_lyrics(session, video_id).await {
-            return Ok(LyricsData {
-                synced: None,
-                plain: Some(plain_lyrics),
-                source: "YouTube Music".to_string(),
+    // 2. Busca ranqueada no LRCLIB /api/search avaliando TODOS os itens (nunca para no 1º plain se houver synced!)
+    let mut best_scored: Option<(i32, Option<String>, Option<String>)> = None;
+    for title_cand in candidates.iter().take(3) {
+        let q = if artist_clean.is_empty() {
+            title_cand.clone()
+        } else {
+            format!("{} {}", title_cand, artist_clean)
+        };
+
+        if let Ok(resp) = client
+            .get("https://lrclib.net/api/search")
+            .timeout(lrclib_timeout)
+            .query(&[("q", q.as_str())])
+            .header(USER_AGENT, ua)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(Value::Array(arr)) = resp.json::<Value>().await {
+                    for item in &arr {
+                        if let Some((score, synced, plain)) =
+                            score_lrclib_candidate(item, candidates, artist_clean, duration_seconds)
+                        {
+                            let is_better = match &best_scored {
+                                Some((prev_score, _, _)) => score > *prev_score,
+                                None => true,
+                            };
+                            if is_better {
+                                best_scored = Some((score, synced, plain));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some((score, ref synced, _)) = best_scored {
+            if synced.is_some() && score >= 190 {
+                break;
+            }
+        }
+    }
+
+    if let Some((_, synced, plain)) = best_scored {
+        if synced.is_some() {
+            return Some(LyricsData {
+                synced,
+                plain,
+                source: "LRCLIB".to_string(),
             });
         }
+        if best_plain_fallback.is_none() && plain.is_some() {
+            best_plain_fallback = Some(LyricsData {
+                synced: None,
+                plain,
+                source: "LRCLIB".to_string(),
+            });
+        }
+    }
+
+    best_plain_fallback
+}
+
+/// Busca letras LRC sincronizadas no NetEase Cloud Music (acervo muito forte p/ J-Pop, Vocaloid, Anime e K-Pop)
+/// com validação estrita de título + artista/duração e cross-check de idioma contra letra oficial do YTM.
+async fn fetch_netease_synced_lyrics(
+    candidates: &[String],
+    artist_name: &str,
+    duration_seconds: Option<f64>,
+    reference_plain: Option<&str>,
+) -> Option<LyricsData> {
+    let client = &HTTP_CLIENT;
+    let timeout = std::time::Duration::from_secs(5);
+    let artist_clean = artist_name.trim();
+
+    let search_title = candidates
+        .iter()
+        .find(|c| contains_cjk_or_kana(c))
+        .or_else(|| candidates.first())?;
+
+    let query = if artist_clean.is_empty() {
+        search_title.clone()
+    } else {
+        format!("{} {}", search_title, artist_clean)
+    };
+
+    let search_resp = client
+        .post("https://music.163.com/api/search/get/web")
+        .timeout(timeout)
+        .header(
+            USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        )
+        .header("Referer", "https://music.163.com/")
+        .form(&[("s", query.as_str()), ("type", "1"), ("limit", "6"), ("offset", "0")])
+        .send()
+        .await
+        .ok()?;
+
+    if !search_resp.status().is_success() {
+        return None;
+    }
+
+    let search_json: Value = search_resp.json().await.ok()?;
+    let songs = search_json
+        .get("result")
+        .and_then(|r| r.get("songs"))
+        .and_then(|s| s.as_array())?;
+
+    let mut ranked_ids: Vec<(i32, u64)> = Vec::new();
+
+    for song in songs {
+        let Some(song_id) = song.get("id").and_then(|v| v.as_u64()) else {
+            continue;
+        };
+        let name = song.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        // Match de título obrigatório (impede falsos positivos só por duração/artista)
+        let Some(title_score) = score_title_match(name, candidates) else {
+            continue;
+        };
+
+        let mut score = title_score;
+        let mut artist_matched = false;
+        if !artist_clean.is_empty() {
+            if let Some(artists) = song.get("artists").and_then(|a| a.as_array()) {
+                artist_matched = artists.iter().any(|a| {
+                    let an = a.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                    artists_loosely_match(an, artist_clean)
+                });
+                if artist_matched {
+                    score += 45;
+                }
+            }
+        }
+
+        let mut duration_close = false;
+        if let (Some(target_dur), Some(dur_ms)) = (
+            duration_seconds,
+            song.get("duration").and_then(|d| d.as_f64()),
+        ) {
+            let cand_dur = dur_ms / 1000.0;
+            if target_dur > 10.0 && cand_dur > 10.0 {
+                let diff = (target_dur - cand_dur).abs();
+                if diff <= 5.0 {
+                    score += 35;
+                    duration_close = true;
+                } else if diff <= 15.0 {
+                    score += 15;
+                    duration_close = true;
+                } else if diff > 35.0 {
+                    continue;
+                }
+            }
+        }
+
+        // Exige confirmação além do título (artista OU título exato + duração próxima)
+        if !artist_clean.is_empty() && !artist_matched && !(title_score >= 70 && duration_close) {
+            continue;
+        }
+        if score >= 75 {
+            ranked_ids.push((score, song_id));
+        }
+    }
+
+    ranked_ids.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let ref_has_jp = reference_plain
+        .map(|p| p.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF)))
+        .unwrap_or(false);
+
+    for (_, song_id) in ranked_ids.into_iter().take(2) {
+        let lyric_url = format!("https://music.163.com/api/song/lyric?id={}&lv=1", song_id);
+        let Ok(resp) = client
+            .get(&lyric_url)
+            .timeout(timeout)
+            .header(
+                USER_AGENT,
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+            )
+            .header("Referer", "https://music.163.com/")
+            .send()
+            .await
+        else {
+            continue;
+        };
+
+        if !resp.status().is_success() {
+            continue;
+        }
+
+        if let Ok(lrc_json) = resp.json::<Value>().await {
+            if let Some(raw_lrc) = lrc_json
+                .get("lrc")
+                .and_then(|l| l.get("lyric"))
+                .and_then(|s| s.as_str())
+            {
+                let trimmed = raw_lrc.trim();
+                if !trimmed.is_empty()
+                    && !trimmed.contains("纯音乐，请欣赏")
+                    && has_valid_lrc_timestamps(trimmed)
+                {
+                    let plain = strip_lrc_timestamps_to_plain(trimmed);
+                    // Cross-check contra letra oficial do YTM: se o YTM oficial tem Kana japonês,
+                    // rejeita letra NetEase que não contenha Kana (ex: faixa homônima em inglês/chinês)
+                    if ref_has_jp && !plain.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF)) {
+                        continue;
+                    }
+                    return Some(LyricsData {
+                        synced: Some(trimmed.to_string()),
+                        plain: if plain.is_empty() { None } else { Some(plain) },
+                        source: "NetEase Cloud Music".to_string(),
+                    });
+                }
+            }
+        }
+    }
+
+    None
+}
+
+pub async fn fetch_lyrics(
+    session: &AuthSession,
+    track_title: &str,
+    artist_name: &str,
+    video_id: &str,
+) -> Result<LyricsData, String> {
+    fetch_lyrics_with_duration(session, track_title, artist_name, video_id, None).await
+}
+
+pub async fn fetch_lyrics_with_duration(
+    session: &AuthSession,
+    track_title: &str,
+    artist_name: &str,
+    video_id: &str,
+    duration_seconds: Option<f64>,
+) -> Result<LyricsData, String> {
+    let candidates = build_title_candidates(track_title);
+    let mut best_plain_fallback: Option<LyricsData> = None;
+
+    // 1. LRCLIB inteligente (limpa part./feat., títulos bilíngues, exige match de título + artista/duração e prioriza synced)
+    if let Some(lrclib_data) = fetch_lrclib_lyrics(&candidates, artist_name, duration_seconds).await {
+        if lrclib_data.synced.is_some() {
+            return Ok(lrclib_data);
+        }
+        best_plain_fallback = Some(lrclib_data);
+    }
+
+    // 2. YouTube Music Timed Lyrics (ANDROID_MUSIC) + fallback plain (WEB_REMIX) pelo video_id exato
+    let mut ytm_plain_ref: Option<String> = None;
+    if !video_id.is_empty() {
+        if let Ok(Some(ytm_data)) = fetch_ytm_lyrics(session, video_id).await {
+            if ytm_data.synced.is_some() {
+                return Ok(ytm_data);
+            }
+            if ytm_data.plain.is_some() {
+                ytm_plain_ref = ytm_data.plain.clone();
+                best_plain_fallback = Some(ytm_data);
+            }
+        }
+    }
+
+    // 3. NetEase Cloud Music (acervo comunitário LRC muito completo para J-Pop, Vocaloid, Anime e K-Pop)
+    if let Some(netease_data) = fetch_netease_synced_lyrics(
+        &candidates,
+        artist_name,
+        duration_seconds,
+        ytm_plain_ref.as_deref(),
+    )
+    .await
+    {
+        return Ok(netease_data);
+    }
+
+    // 4. Retorna a melhor letra simples obtida (que contará com auto-rolagem estimada + recalibração em 1 clique)
+    if let Some(plain_data) = best_plain_fallback {
+        return Ok(plain_data);
     }
 
     Ok(LyricsData {
@@ -2344,37 +2915,23 @@ pub async fn fetch_lyrics(
     })
 }
 
-async fn fetch_ytm_lyrics(session: &AuthSession, video_id: &str) -> Result<Option<String>, String> {
+async fn fetch_ytm_lyrics(session: &AuthSession, video_id: &str) -> Result<Option<LyricsData>, String> {
     let client = &HTTP_CLIENT;
-    let url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
-    let headers = build_headers(session, "WEB_REMIX");
-
-    let payload = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20240401.01.00",
-                "hl": "pt",
-                "gl": "BR"
-            }
-        },
-        "videoId": video_id
-    });
-
-    let resp = client
-        .post(url)
-        .headers(headers)
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao buscar dados do player para letras: {e}"))?;
-
-    let json_val: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("Erro ao decodificar JSON de next: {e}"))?;
+    let next_url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
+    let browse_url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
+    let timeout = std::time::Duration::from_secs(6);
 
     fn find_lyrics_browse_id(v: &Value) -> Option<String> {
+        // Prioriza browseId explícito de letras (MPLYt_...) independente do idioma
+        if let Some(browse_id) = v
+            .get("browseEndpoint")
+            .and_then(|b| b.get("browseId"))
+            .and_then(|id| id.as_str())
+        {
+            if browse_id.starts_with("MPLYt_") {
+                return Some(browse_id.to_string());
+            }
+        }
         if let Some(title) = v.get("title").and_then(|t| t.as_str()) {
             if title == "Letra" || title == "Lyrics" {
                 if let Some(browse_id) = v
@@ -2402,38 +2959,6 @@ async fn fetch_ytm_lyrics(session: &AuthSession, video_id: &str) -> Result<Optio
         }
         None
     }
-
-    let browse_id = match find_lyrics_browse_id(&json_val) {
-        Some(id) => id,
-        None => return Ok(None),
-    };
-
-    let browse_url = "https://music.youtube.com/youtubei/v1/browse?prettyPrint=false";
-    let headers2 = build_headers(session, "WEB_REMIX");
-    let browse_payload = json!({
-        "context": {
-            "client": {
-                "clientName": "WEB_REMIX",
-                "clientVersion": "1.20240401.01.00",
-                "hl": "pt",
-                "gl": "BR"
-            }
-        },
-        "browseId": browse_id
-    });
-
-    let resp_br = client
-        .post(browse_url)
-        .headers(headers2)
-        .json(&browse_payload)
-        .send()
-        .await
-        .map_err(|e| format!("Erro ao buscar letra no YTM: {e}"))?;
-
-    let br_json: Value = resp_br
-        .json()
-        .await
-        .map_err(|e| format!("Erro ao decodificar JSON de browse da letra: {e}"))?;
 
     fn extract_shelf_lyrics(v: &Value) -> Option<String> {
         if let Some(shelf) = v.get("musicDescriptionShelfRenderer") {
@@ -2471,7 +2996,120 @@ async fn fetch_ytm_lyrics(session: &AuthSession, video_id: &str) -> Result<Optio
         None
     }
 
-    Ok(extract_shelf_lyrics(&br_json))
+    // 1. Tenta obter browseId via ANDROID_MUSIC (retorna timedLyricsData em milissegundos quando disponível)
+    let android_context = json!({
+        "client": {
+            "clientName": "ANDROID_MUSIC",
+            "clientVersion": "7.27.52",
+            "androidSdkVersion": 34,
+            "hl": "pt",
+            "gl": "BR"
+        }
+    });
+
+    let mut lyrics_browse_id: Option<String> = None;
+
+    if let Ok(resp) = client
+        .post(next_url)
+        .timeout(timeout)
+        .headers(build_headers(session, "ANDROID_MUSIC"))
+        .json(&json!({ "context": android_context, "videoId": video_id }))
+        .send()
+        .await
+    {
+        if let Ok(json_val) = resp.json::<Value>().await {
+            lyrics_browse_id = find_lyrics_browse_id(&json_val);
+        }
+    }
+
+    // Se ANDROID_MUSIC já forneceu o browseId, busca timedLyricsData primeiro
+    if let Some(ref bid) = lyrics_browse_id {
+        if let Ok(resp_br) = client
+            .post(browse_url)
+            .timeout(timeout)
+            .headers(build_headers(session, "ANDROID_MUSIC"))
+            .json(&json!({ "context": android_context, "browseId": bid }))
+            .send()
+            .await
+        {
+            if let Ok(br_json) = resp_br.json::<Value>().await {
+                if let Some((lrc, plain)) = extract_ytm_timed_lyrics_lrc(&br_json) {
+                    return Ok(Some(LyricsData {
+                        synced: Some(lrc),
+                        plain: Some(plain),
+                        source: "YouTube Music (Sincronizada)".to_string(),
+                    }));
+                }
+                if let Some(plain) = extract_shelf_lyrics(&br_json) {
+                    return Ok(Some(LyricsData {
+                        synced: None,
+                        plain: Some(plain),
+                        source: "YouTube Music".to_string(),
+                    }));
+                }
+            }
+        }
+    }
+
+    // 2. Fallback clássico via WEB_REMIX (garante compatibilidade total para letras simples)
+    let web_context = json!({
+        "client": {
+            "clientName": "WEB_REMIX",
+            "clientVersion": "1.20240401.01.00",
+            "hl": "pt",
+            "gl": "BR"
+        }
+    });
+
+    let browse_id = match lyrics_browse_id {
+        Some(id) => id,
+        None => {
+            let resp = client
+                .post(next_url)
+                .timeout(timeout)
+                .headers(build_headers(session, "WEB_REMIX"))
+                .json(&json!({ "context": web_context, "videoId": video_id }))
+                .send()
+                .await
+                .map_err(|e| format!("Erro ao buscar dados do player para letras: {e}"))?;
+            let json_val: Value = resp
+                .json()
+                .await
+                .map_err(|e| format!("Erro ao decodificar JSON de next: {e}"))?;
+            match find_lyrics_browse_id(&json_val) {
+                Some(id) => id,
+                None => return Ok(None),
+            }
+        }
+    };
+
+    let resp_br = client
+        .post(browse_url)
+        .timeout(timeout)
+        .headers(build_headers(session, "WEB_REMIX"))
+        .json(&json!({ "context": web_context, "browseId": browse_id }))
+        .send()
+        .await
+        .map_err(|e| format!("Erro ao buscar letra no YTM: {e}"))?;
+
+    let br_json: Value = resp_br
+        .json()
+        .await
+        .map_err(|e| format!("Erro ao decodificar JSON de browse da letra: {e}"))?;
+
+    if let Some((lrc, plain)) = extract_ytm_timed_lyrics_lrc(&br_json) {
+        return Ok(Some(LyricsData {
+            synced: Some(lrc),
+            plain: Some(plain),
+            source: "YouTube Music (Sincronizada)".to_string(),
+        }));
+    }
+
+    Ok(extract_shelf_lyrics(&br_json).map(|plain| LyricsData {
+        synced: None,
+        plain: Some(plain),
+        source: "YouTube Music".to_string(),
+    }))
 }
 
 /// Busca informações do perfil do usuário autenticado no YouTube Music (Nome, E-mail, Avatar)
@@ -4609,8 +5247,319 @@ fn normalize_punctuation_str(s: &str) -> String {
     s.chars().map(normalize_cjk_punctuation).collect()
 }
 
-/// Romaniza uma linha japonesa/coreana 100% offline em Rust usando análise morfológica Viterbi
-/// (`lindera` + dicionário IPADIC embutido) + Hepburn Modificado + Romanização Revisada do Coreano.
+fn is_kanji_char(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF) || c == '々'
+}
+
+fn is_pure_kana_or_prolong(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars().all(|c| {
+            matches!(c as u32, 0x3040..=0x309F | 0x30A0..=0x30FF) || c == 'ー' || c == '・'
+        })
+}
+
+/// Camada 1: Resolve furigana inline (ex: `宇宙(そら)`, `運命（さだめ）`, `私《あたし》`)
+/// substituindo a sequência de kanji imediatamente anterior pela leitura explícita em kana.
+fn preprocess_inline_furigana(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len());
+    let mut i = 0;
+
+    while i < chars.len() {
+        let open = chars[i];
+        let close = match open {
+            '(' => Some(')'),
+            '（' => Some('）'),
+            '《' => Some('》'),
+            '[' => Some(']'),
+            _ => None,
+        };
+
+        if let Some(expected_close) = close {
+            if let Some(end_rel) = chars[i + 1..].iter().position(|&c| c == expected_close) {
+                let inner: String = chars[i + 1..i + 1 + end_rel].iter().collect();
+                let inner_trim = inner.trim();
+                let prev_is_kanji = out.last().copied().map(is_kanji_char).unwrap_or(false);
+                if prev_is_kanji && is_pure_kana_or_prolong(inner_trim) {
+                    // Remove apenas os kanjis imediatamente antes do furigana e substitui pela leitura real
+                    while out.last().copied().map(is_kanji_char).unwrap_or(false) {
+                        out.pop();
+                    }
+                    out.extend(inner_trim.chars());
+                    i += end_rel + 2;
+                    continue;
+                }
+            }
+        }
+
+        // Normaliza dígitos e letras ASCII full-width (Ａ-Ｚ, ａ-ｚ, ０-９)
+        let code = open as u32;
+        if (0xFF01..=0xFF5E).contains(&code) {
+            if let Some(ascii) = char::from_u32(code - 0xFEE0) {
+                out.push(ascii);
+                i += 1;
+                continue;
+            }
+        }
+
+        out.push(open);
+        i += 1;
+    }
+
+    out.into_iter().collect()
+}
+
+#[derive(Clone, Debug)]
+struct MorphToken {
+    surface: String,
+    pos: String,
+    pos_sub1: String,
+    reading: String,
+    pronunciation: String,
+    force_attach_prev: bool,
+    force_separate_prev: bool,
+}
+
+fn is_episode_prefix_surface(surface: &str, pos_sub1: &str) -> bool {
+    if pos_sub1 == "数" {
+        return true;
+    }
+    if surface.chars().all(|c| c.is_ascii_digit() || matches!(c, '一' | '二' | '三' | '四' | '五' | '六' | '七' | '八' | '九' | '十' | '百' | '千' | '零' | '〇')) {
+        return true;
+    }
+    matches!(
+        surface,
+        "最新"
+            | "最終"
+            | "前"
+            | "次"
+            | "今"
+            | "本"
+            | "各"
+            | "全"
+            | "毎"
+            | "番外"
+            | "特別"
+            | "予告"
+            | "第"
+            | "初"
+            | "新"
+    )
+}
+
+/// Camada 3: Aplica glossário de compostos modernos/musicais/Vocaloid e regras contextuais
+/// (lookbehind/lookahead) sobre os tokens morfológicos do Lindera IPADIC.
+fn refine_morph_tokens(tokens: Vec<MorphToken>) -> Vec<MorphToken> {
+    // 3A. Fusão de n-gramas (2 tokens) que o IPADIC (anos 2000) divide ou lê incorretamente
+    let mut merged: Vec<MorphToken> = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+
+    while i < tokens.len() {
+        if i + 1 < tokens.len() {
+            let s0 = tokens[i].surface.as_str();
+            let s1 = tokens[i + 1].surface.as_str();
+            let bigram_override: Option<(&str, &str, &str)> = match (s0, s1) {
+                ("最新", "話") => Some(("サイシンワ", "名詞", "一般")),
+                ("最終", "話") => Some(("サイシュウワ", "名詞", "一般")),
+                ("書き", "かけ") => Some(("カキカケ", "名詞", "一般")),
+                ("初", "音") => Some(("ハツネ", "名詞", "固有名詞")),
+                ("重", "音") => Some(("カサネ", "名詞", "固有名詞")),
+                ("鏡", "音") => Some(("カガミネ", "名詞", "固有名詞")),
+                ("巡", "音") => Some(("メグリネ", "名詞", "固有名詞")),
+                ("音", "街") => Some(("オトマチ", "名詞", "固有名詞")),
+                ("歌", "愛") => Some(("カアイ", "名詞", "固有名詞")),
+                ("可", "不") => Some(("カフ", "名詞", "固有名詞")),
+                ("花", "譜") => Some(("カフ", "名詞", "固有名詞")),
+                ("裏", "命") => Some(("リメ", "名詞", "固有名詞")),
+                ("星", "空") => Some(("ホシゾラ", "名詞", "一般")),
+                ("青", "空") => Some(("アオゾラ", "名詞", "一般")),
+                ("夜", "空") => Some(("ヨゾラ", "名詞", "一般")),
+                ("歌", "声") => Some(("ウタゴエ", "名詞", "一般")),
+                ("泣き", "声") => Some(("ナキゴエ", "名詞", "一般")),
+                ("足", "音") => Some(("アシオト", "名詞", "一般")),
+                ("心", "音") => Some(("シンオン", "名詞", "一般")),
+                ("真っ", "赤") => Some(("マッカ", "名詞", "一般")),
+                ("真っ", "白") => Some(("マッシロ", "名詞", "一般")),
+                ("真っ", "黒") => Some(("マックロ", "名詞", "一般")),
+                ("真っ", "青") => Some(("マッサオ", "名詞", "一般")),
+                ("真っ", "暗") => Some(("マックラ", "名詞", "一般")),
+                ("大", "人") => Some(("オトナ", "名詞", "一般")),
+                ("何", "処") => Some(("ドコ", "名詞", "代名詞")),
+                ("何", "故") => Some(("ナゼ", "副詞", "一般")),
+                ("如", "何") => Some(("ドウ", "副詞", "一般")),
+                ("貴", "方") => Some(("アナタ", "名詞", "代名詞")),
+                ("日", "々") => Some(("ヒビ", "名詞", "一般")),
+                ("人", "々") => Some(("ヒトビト", "名詞", "一般")),
+                ("時", "々") => Some(("トキドキ", "副詞", "一般")),
+                ("色", "々") => Some(("イロイロ", "名詞", "一般")),
+                ("様", "々") => Some(("サマザマ", "名詞", "一般")),
+                _ => None,
+            };
+
+            if let Some((kana, new_pos, new_sub1)) = bigram_override {
+                merged.push(MorphToken {
+                    surface: format!("{}{}", s0, s1),
+                    pos: new_pos.to_string(),
+                    pos_sub1: new_sub1.to_string(),
+                    reading: kana.to_string(),
+                    pronunciation: kana.to_string(),
+                    force_attach_prev: false,
+                    force_separate_prev: false,
+                });
+                i += 2;
+                continue;
+            }
+
+            // "一"+"人" -> "ヒトリ" e "二"+"人" -> "フタリ" quando não precedido por outro número (ex: 十一人)
+            let prev_is_num = merged
+                .last()
+                .map(|p| p.pos_sub1 == "数")
+                .unwrap_or(false);
+            if !prev_is_num && s1 == "人" && (s0 == "一" || s0 == "二") {
+                let kana = if s0 == "一" { "ヒトリ" } else { "フタリ" };
+                merged.push(MorphToken {
+                    surface: format!("{}{}", s0, s1),
+                    pos: "名詞".to_string(),
+                    pos_sub1: "一般".to_string(),
+                    reading: kana.to_string(),
+                    pronunciation: kana.to_string(),
+                    force_attach_prev: false,
+                    force_separate_prev: false,
+                });
+                i += 2;
+                continue;
+            }
+        }
+
+        merged.push(tokens[i].clone());
+        i += 1;
+    }
+
+    // 3B. Regras contextuais com lookbehind e lookahead
+    let len = merged.len();
+    for idx in 0..len {
+        let prev_surface = if idx > 0 {
+            merged[idx - 1].surface.clone()
+        } else {
+            String::new()
+        };
+        let prev_pos = if idx > 0 {
+            merged[idx - 1].pos.clone()
+        } else {
+            String::new()
+        };
+        let prev_sub1 = if idx > 0 {
+            merged[idx - 1].pos_sub1.clone()
+        } else {
+            String::new()
+        };
+        let next_surface = if idx + 1 < len {
+            merged[idx + 1].surface.clone()
+        } else {
+            String::new()
+        };
+
+        let prev_surface = prev_surface.as_str();
+        let prev_pos = prev_pos.as_str();
+        let prev_sub1 = prev_sub1.as_str();
+        let next_surface = next_surface.as_str();
+
+        let tok = &mut merged[idx];
+
+        // Regra produtiva de sufixo contador `話` (-wa): 最新話, 最終話, 第1話, 全話, 前話, 次話...
+        if tok.surface == "話" && is_episode_prefix_surface(prev_surface, prev_sub1) {
+            tok.reading = "ワ".to_string();
+            tok.pronunciation = "ワ".to_string();
+            tok.force_attach_prev = true;
+            continue;
+        }
+
+        // Token composto único que o IPADIC tenha lido como forma jornalística/arcaica
+        match tok.surface.as_str() {
+            "最新話" => {
+                tok.reading = "サイシンワ".to_string();
+                tok.pronunciation = "サイシンワ".to_string();
+            }
+            "最終話" => {
+                tok.reading = "サイシュウワ".to_string();
+                tok.pronunciation = "サイシュウワ".to_string();
+            }
+            "明日" if tok.reading == "ミョウニチ" => {
+                tok.reading = "アシタ".to_string();
+                tok.pronunciation = "アシタ".to_string();
+            }
+            "昨日" if tok.reading == "サクジツ" => {
+                tok.reading = "キノウ".to_string();
+                tok.pronunciation = "キノウ".to_string();
+            }
+            "今日" if tok.reading == "コンニチ" && !matches!(next_surface, "的" | "性") => {
+                tok.reading = "キョウ".to_string();
+                tok.pronunciation = "キョウ".to_string();
+            }
+            "一人" if tok.reading == "イチニン" => {
+                tok.reading = "ヒトリ".to_string();
+                tok.pronunciation = "ヒトリ".to_string();
+            }
+            "二人" if tok.reading == "ニニン" => {
+                tok.reading = "フタリ".to_string();
+                tok.pronunciation = "フタリ".to_string();
+            }
+            "大人" if tok.reading == "ダイジン" => {
+                tok.reading = "オトナ".to_string();
+                tok.pronunciation = "オトナ".to_string();
+            }
+            "空" if tok.pos == "名詞"
+                && tok.pos_sub1 != "接尾"
+                && (tok.reading == "カラ" || tok.reading == "クウ")
+                && !matches!(prev_surface, "真" | "中" | "架" | "航" | "防" | "上")
+                && !next_surface.starts_with("っぽ")
+                && next_surface != "に" =>
+            {
+                tok.reading = "ソラ".to_string();
+                tok.pronunciation = "ソラ".to_string();
+            }
+            "風" if tok.pos == "名詞"
+                && tok.pos_sub1 != "接尾"
+                && tok.reading == "フウ"
+                && !matches!(prev_surface, "の" | "な" | "そんな" | "こんな" | "どんな" | "同じ") =>
+            {
+                tok.reading = "カゼ".to_string();
+                tok.pronunciation = "カゼ".to_string();
+            }
+            // Separa `だ` + conjunção (`だけど`, `だから`, `だのに`, `だって`) do substantivo anterior:
+            // ex: 新米 + だ + けど -> `shinmai dakedo` (em vez de `shinmaida kedo`)
+            "だ" if tok.pos == "助動詞"
+                && prev_pos == "名詞"
+                && matches!(
+                    next_surface,
+                    "けど" | "けれど" | "けれども" | "から" | "のに" | "って" | "し"
+                ) =>
+            {
+                tok.force_separate_prev = true;
+            }
+            _ => {}
+        }
+
+        // Conjunções que acompanham `だ` (`dakedo`, `dakara`, `danoni`, `datte`) grudam em `だ`
+        if prev_surface == "だ"
+            && matches!(
+                tok.surface.as_str(),
+                "けど" | "けれど" | "けれども" | "から" | "のに" | "って" | "し"
+            )
+        {
+            tok.force_attach_prev = true;
+        }
+    }
+
+    merged
+}
+
+/// Romaniza uma linha japonesa/coreana 100% offline em Rust em 5 camadas:
+/// 1) Pré-processamento de furigana inline e normalização full-width;
+/// 2) Análise morfológica Viterbi (`lindera` IPADIC);
+/// 3) Desambiguação contextual + glossário de compostos modernos/musicais/Vocaloid;
+/// 4) Espaçamento natural baseado em POS + lookahead (conjugações, partículas e substantivos);
+/// 5) Hepburn Modificado (sokuon e `n'` inter-token) + Romanização Revisada do Coreano (Hangul).
 pub fn romanize_single_line_offline(line: &str) -> String {
     let trimmed = line.trim();
     if trimmed.is_empty() || !contains_cjk_or_kana(trimmed) {
@@ -4639,36 +5588,66 @@ pub fn romanize_single_line_offline(line: &str) -> String {
         return if cleaned == trimmed { String::new() } else { cleaned };
     }
 
+    // Camada 1: Furigana inline e normalização full-width
+    let prepared = preprocess_inline_furigana(trimmed);
+
     let Some(segmenter) = get_jp_segmenter() else {
-        let fallback = kana_to_romaji(trimmed);
+        let fallback = kana_to_romaji(&prepared);
         return if fallback == trimmed { String::new() } else { fallback };
     };
 
-    let Ok(mut tokens) = segmenter.segment(std::borrow::Cow::Borrowed(trimmed)) else {
-        let fallback = kana_to_romaji(trimmed);
+    // Camada 2: Tokenização morfológica Viterbi (Lindera IPADIC)
+    let Ok(mut raw_tokens) = segmenter.segment(std::borrow::Cow::Borrowed(&prepared)) else {
+        let fallback = kana_to_romaji(&prepared);
         return if fallback == trimmed { String::new() } else { fallback };
     };
 
-    let mut out = String::with_capacity(trimmed.len() * 2);
+    let morph_tokens: Vec<MorphToken> = raw_tokens
+        .iter_mut()
+        .map(|token| {
+            let surface = token.surface.as_ref().to_string();
+            let details: Vec<String> = token.details().into_iter().map(|s| s.to_string()).collect();
+            MorphToken {
+                surface,
+                pos: details.first().cloned().unwrap_or_default(),
+                pos_sub1: details.get(1).cloned().unwrap_or_default(),
+                reading: details.get(7).cloned().unwrap_or_else(|| "*".to_string()),
+                pronunciation: details.get(8).cloned().unwrap_or_else(|| "*".to_string()),
+                force_attach_prev: false,
+                force_separate_prev: false,
+            }
+        })
+        .collect();
+
+    // Camada 3: Desambiguação contextual e compostos modernos
+    let refined = refine_morph_tokens(morph_tokens);
+
+    // Camadas 4 & 5: Espaçamento natural por POS + conversão Hepburn (sokuon e n' inter-token)
+    let mut out = String::with_capacity(prepared.len() * 2);
     let mut prev_pos = String::new();
+    let mut prev_surface = String::new();
     let mut prev_was_word = false;
+    let mut prev_ended_with_n = false;
+    let mut pending_sokuon = false;
 
-    for token in tokens.iter_mut() {
-        let surface = token.surface.as_ref().to_string();
-        let details: Vec<String> = token
-            .details()
-            .into_iter()
-            .map(|s| s.to_string())
-            .collect();
+    for tok in refined {
+        let surface = tok.surface.as_str();
+        let pos = tok.pos.as_str();
+        let pos_sub1 = tok.pos_sub1.as_str();
+        let reading = tok.reading.as_str();
+        let pronunciation = tok.pronunciation.as_str();
 
-        let pos = details.first().map(|s| s.as_str()).unwrap_or("");
-        let pos_sub1 = details.get(1).map(|s| s.as_str()).unwrap_or("");
-        let reading = details.get(7).map(|s| s.as_str()).unwrap_or("*");
-        let pronunciation = details.get(8).map(|s| s.as_str()).unwrap_or("*");
-
-        // Pontuação / espaços / símbolos
-        if pos == "記号" || surface.chars().all(|c| c.is_whitespace()) {
-            let norm = normalize_punctuation_str(&surface);
+        // Pontuação / espaços / símbolos (inclui pontuação ASCII após normalização full-width)
+        let is_punct_or_space = pos == "記号"
+            || surface.chars().all(|c| c.is_whitespace())
+            || surface.chars().all(|c| {
+                c.is_ascii_punctuation()
+                    || matches!(c, '、' | '。' | '！' | '？' | '（' | '）' | '「' | '」' | '『' | '』' | '〜' | '～' | '・')
+            });
+        if is_punct_or_space {
+            pending_sokuon = false;
+            prev_ended_with_n = false;
+            let norm = normalize_punctuation_str(surface);
             let norm_trim = norm.trim();
             if norm_trim.is_empty() {
                 if !out.ends_with(' ') && !out.is_empty() {
@@ -4692,45 +5671,82 @@ pub fn romanize_single_line_offline(line: &str) -> String {
                 prev_was_word = false;
             }
             prev_pos = pos.to_string();
+            prev_surface = surface.to_string();
             continue;
         }
 
-        // Converte o token para leitura em Romaji:
-        // - Para partículas (助詞: は->wa, へ->e, を->o) e interjeições (感動詞: こんにちは->konnichiwa),
-        //   usa `pronunciation` (details[8])!
-        // - Para substantivos/verbos/adjetivos, usa `reading` (details[7]) -> kana_to_romaji!
-        let token_romaji = if !contains_cjk_or_kana(&surface) {
-            normalize_punctuation_str(&surface)
-        } else if surface.chars().any(is_hangul_char) {
-            surface
-                .chars()
-                .map(|c| hangul_char_to_romaji(c).unwrap_or_else(|| c.to_string()))
-                .collect::<String>()
+        // Seleciona a fonte kana/texto deste token antes de converter para Romaji
+        let kana_source = if !contains_cjk_or_kana(surface) || surface.chars().any(is_hangul_char) {
+            None
         } else if (pos == "助詞" || pos == "感動詞")
             && pronunciation != "*"
             && !pronunciation.is_empty()
         {
-            kana_to_romaji(pronunciation)
+            Some(pronunciation)
         } else if reading != "*" && !reading.is_empty() {
-            kana_to_romaji(reading)
+            Some(reading)
         } else {
-            kana_to_romaji(&surface)
+            Some(surface)
+        };
+
+        // Detecta sokuon isolado ("っ"/"ッ") ou no fim do token (ex: "弱くっ"+"て" -> "yowakutte", "ちっ"+"ぽけ" -> "chippoke")
+        let mut ends_with_sokuon = false;
+        let mut ends_with_moraic_n = false;
+        let token_romaji = if let Some(ks) = kana_source {
+            let trimmed_sokuon = ks.trim_end_matches(|c| c == 'っ' || c == 'ッ');
+            if trimmed_sokuon.len() < ks.len() {
+                ends_with_sokuon = true;
+            }
+            if trimmed_sokuon.is_empty() {
+                pending_sokuon = true;
+                continue;
+            }
+            ends_with_moraic_n = trimmed_sokuon.ends_with('ん') || trimmed_sokuon.ends_with('ン');
+            kana_to_romaji(trimmed_sokuon)
+        } else if !contains_cjk_or_kana(surface) {
+            normalize_punctuation_str(surface)
+        } else {
+            surface
+                .chars()
+                .map(|c| hangul_char_to_romaji(c).unwrap_or_else(|| c.to_string()))
+                .collect::<String>()
         };
 
         if token_romaji.is_empty() {
+            if ends_with_sokuon {
+                pending_sokuon = true;
+            }
             continue;
         }
 
-        // Regras de espaçamento natural para karaokê em japonês:
-        // - Auxiliares verbais (助動詞: たい, ない, ます, た, れ), sufixos (接尾) e verbos/adjetivos dependentes (非自立)
-        //   grudam na palavra anterior (ex: 言わ + れ + たい -> iwaretai, でき + ない -> dekinai).
-        // - Demais palavras e partículas ganham espaço limpo (ex: tsuki ga kirei ne to iwaretai!).
-        let attach_to_previous = prev_was_word
-            && (pos == "助動詞"
-                || pos_sub1 == "接尾"
-                || pos_sub1 == "非自立"
-                || (pos == "動詞" && pos_sub1 == "接尾")
-                || (prev_pos == "接頭詞"));
+        // Camada 4: Regras de espaçamento natural para karaokê em japonês:
+        // - Sokuon pendente (っ) e `force_attach_prev` grudam sempre no token anterior;
+        // - `force_separate_prev` força separação (ex: 新米 + だ + けど -> `shinmai dakedo`);
+        // - Auxiliares verbais (助動詞), sufixos (接尾), verbos/adjetivos auxiliares (動詞/形容詞 + 非自立)
+        //   e conjunções verbais curtas (て/で/ば/たら/ながら/つつ após verbo/adjetivo/auxiliar) grudam;
+        // - Substantivos não-independentes (名詞 + 非自立, ex: まま/こと/もの) e partículas (の/が/を/に) ficam separados!
+        let is_verbal_conjunction = pos == "助詞"
+            && pos_sub1 == "接続助詞"
+            && matches!(
+                surface,
+                "て" | "で" | "ば" | "たら" | "たり" | "ちゃ" | "じゃ" | "つつ" | "ながら"
+            )
+            && matches!(prev_pos.as_str(), "動詞" | "形容詞" | "助動詞");
+
+        let is_attached_verbal_aux = (pos == "動詞" || pos == "形容詞")
+            && pos_sub1 == "非自立"
+            && (matches!(prev_pos.as_str(), "動詞" | "形容詞" | "助動詞")
+                || matches!(prev_surface.as_str(), "て" | "で"));
+
+        let attach_to_previous = pending_sokuon
+            || (!tok.force_separate_prev
+                && prev_was_word
+                && (tok.force_attach_prev
+                    || pos == "助動詞"
+                    || pos_sub1 == "接尾"
+                    || is_verbal_conjunction
+                    || is_attached_verbal_aux
+                    || prev_pos == "接頭詞"));
 
         if prev_was_word
             && !attach_to_previous
@@ -4740,11 +5756,34 @@ pub fn romanize_single_line_offline(line: &str) -> String {
             && !out.ends_with('-')
         {
             out.push(' ');
+        } else if attach_to_previous && prev_ended_with_n && !pending_sokuon {
+            // Apóstrofo Hepburn entre tokens anexados quando anterior termina em ん e próximo começa com vogal/y
+            if let Some(first) = token_romaji.chars().next() {
+                if "aeiouy".contains(first) {
+                    out.push('\'');
+                }
+            }
+        }
+
+        if pending_sokuon {
+            if token_romaji.starts_with("ch") {
+                out.push('t');
+            } else if let Some(first) = token_romaji.chars().next() {
+                if first.is_ascii_alphabetic() && !"aeiou".contains(first) {
+                    out.push(first);
+                }
+            }
+            pending_sokuon = false;
         }
 
         out.push_str(&token_romaji);
+        if ends_with_sokuon {
+            pending_sokuon = true;
+        }
+        prev_ended_with_n = ends_with_moraic_n && !ends_with_sokuon;
         prev_was_word = true;
         prev_pos = pos.to_string();
+        prev_surface = surface.to_string();
     }
 
     let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -5216,9 +6255,10 @@ mod tests {
             "初音ミク".to_string(),
             "강강술래".to_string(),
             "こんにちは世界".to_string(),
+            "弱くって".to_string(),
         ])
         .unwrap();
-        assert_eq!(res.len(), 6);
+        assert_eq!(res.len(), 7);
         assert!(res[1].is_empty(), "Linhas puramente latinas não devem gerar sub-linha");
 
         let l0 = res[0].to_lowercase();
@@ -5226,6 +6266,7 @@ mod tests {
         let l3 = res[3].to_lowercase();
         let l4 = res[4].to_lowercase();
         let l5 = res[5].to_lowercase();
+        let l6 = res[6].to_lowercase();
 
         assert!(
             l0.contains("tsuki") && l0.contains("kirei"),
@@ -5252,5 +6293,106 @@ mod tests {
             "Romaji inesperado linha 5 (interjeição): {}",
             res[5]
         );
+        assert!(
+            l6.contains("yowakutte"),
+            "Sokuon entre tokens inesperado linha 6: {}",
+            res[6]
+        );
+    }
+
+    #[test]
+    fn test_title_candidates_and_ytm_timed_lyrics_parser() {
+        let cands = build_title_candidates("私、日常 - Dear Everyday (part. ChimaMachita) [Official MV]");
+        assert_eq!(cands[0], "私、日常 - Dear Everyday");
+        assert!(cands.contains(&"私、日常".to_string()));
+        assert!(cands.contains(&"Dear Everyday".to_string()));
+
+        let mock_ytm_timed = serde_json::json!({
+            "contents": {
+                "elementRenderer": {
+                    "timedLyricsModel": {
+                        "lyricsData": {
+                            "timedLyricsData": [
+                                { "lyricLine": "私 日常", "cueRange": { "startTimeMilliseconds": "8500" } },
+                                { "lyricLine": "Ah ちっぽけなんです", "cueRange": { "startTimeMilliseconds": "15230" } },
+                                { "lyricLine": "そこに居て", "cueRange": { "startTimeMilliseconds": "24000" } }
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        let (lrc, plain) = extract_ytm_timed_lyrics_lrc(&mock_ytm_timed).unwrap();
+        assert!(lrc.contains("[00:08.50]私 日常"));
+        assert!(lrc.contains("[00:15.23]Ah ちっぽけなんです"));
+        assert!(lrc.contains("[00:24.00]そこに居て"));
+        assert!(plain.contains("私 日常"));
+    }
+
+    #[test]
+    fn test_romaji_multilayer_compounds_spacing_and_furigana() {
+        let lines = vec![
+            "最新話がプロローグ".to_string(),
+            "少しばかりの証拠を見つけて！".to_string(),
+            "生きてゆくこの毎日に".to_string(),
+            "新米だけど 必死に生きているから".to_string(),
+            "推理させて 最後まで".to_string(),
+            "わたしたちの書きかけの このミステリー".to_string(),
+            "いつかあの星たちが煌めいたまま".to_string(),
+            "宇宙(そら)と運命《さだめ》".to_string(),
+            "最終話と第1話".to_string(),
+        ];
+        let out = romanize_lyrics_lines(lines).unwrap();
+
+        assert_eq!(out[0], "saishinwa ga puroroogu");
+        assert!(out[1].contains("mitsukete!"), "Espaçamento inesperado linha 1: {}", out[1]);
+        assert!(out[2].contains("ikiteyuku"), "Espaçamento inesperado linha 2: {}", out[2]);
+        assert!(
+            out[3].contains("shinmai dakedo") && out[3].contains("ikiteiru"),
+            "Espaçamento inesperado linha 3: {}",
+            out[3]
+        );
+        assert!(out[4].contains("sasete"), "Espaçamento inesperado linha 4: {}", out[4]);
+        assert!(out[5].contains("kakikake no"), "Espaçamento inesperado linha 5: {}", out[5]);
+        assert!(out[6].contains("kirameita mama"), "Espaçamento inesperado linha 6: {}", out[6]);
+        assert_eq!(out[7], "sora to sadame");
+        assert!(
+            out[8].contains("saishuuwa") && out[8].contains("wa"),
+            "Sufixo contador 話 inesperado linha 8: {}",
+            out[8]
+        );
+    }
+
+    #[test]
+    fn test_lrclib_scoring_rejects_mismatched_title_and_duration() {
+        let cands = build_title_candidates("ミステリー - Mystery (part. KASANE TETO)");
+
+        // Falso positivo: outra música com syncedLyrics não pode passar
+        let wrong_song = serde_json::json!({
+            "trackName": "Completely Different Song",
+            "artistName": "Other Artist",
+            "duration": 173.0,
+            "syncedLyrics": "[00:10.00]Wrong lyrics"
+        });
+        assert!(score_lrclib_candidate(&wrong_song, &cands, "MIMI", Some(173.0)).is_none());
+
+        // Duração muito divergente (> 35s) deve ser rejeitada
+        let wrong_duration = serde_json::json!({
+            "trackName": "Mystery",
+            "artistName": "MIMI",
+            "duration": 310.0,
+            "syncedLyrics": "[00:10.00]Too long"
+        });
+        assert!(score_lrclib_candidate(&wrong_duration, &cands, "MIMI", Some(173.0)).is_none());
+
+        // Match real deve passar com score alto
+        let valid_song = serde_json::json!({
+            "trackName": "ミステリー",
+            "artistName": "MIMI feat. 重音テト",
+            "duration": 174.0,
+            "syncedLyrics": "[00:10.00]最新話がプロローグ\n[00:15.00]わたしたちの書きかけの このミステリー\n[00:22.00]新米だけど 必死に生きているから"
+        });
+        let scored = score_lrclib_candidate(&valid_song, &cands, "MIMI", Some(173.0));
+        assert!(scored.is_some());
     }
 }

@@ -135,7 +135,7 @@ describe("Vitórias Rápidas (1.3, 4.5, 5.3, 5.5) & Romaji (3.2)", () => {
       expect(res).toEqual(expected);
       expect(invokeMock).toHaveBeenCalledTimes(1);
       expect(invokeMock).toHaveBeenCalledWith("get_from_db_cache", {
-        key: `tetplayer_romaji_v1_vid_jp_1_${computeLinesSignature(lines)}`,
+        key: `tetplayer_romaji_v3_vid_jp_1_${computeLinesSignature(lines)}`,
       });
       expect(getCachedRomajiLines("vid_jp_1", lines)).toEqual(expected);
     });
@@ -152,7 +152,7 @@ describe("Vitórias Rápidas (1.3, 4.5, 5.3, 5.5) & Romaji (3.2)", () => {
       expect(res).toEqual(converted);
       expect(invokeMock).toHaveBeenNthCalledWith(2, "romanize_lyrics", { lines });
       expect(invokeMock).toHaveBeenNthCalledWith(3, "save_to_db_cache", {
-        key: `tetplayer_romaji_v1_vid_jp_2_${computeLinesSignature(lines)}`,
+        key: `tetplayer_romaji_v3_vid_jp_2_${computeLinesSignature(lines)}`,
         value: JSON.stringify(converted),
       });
       // Segunda chamada vem da memória em 0ms sem IPC
