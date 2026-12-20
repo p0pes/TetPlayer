@@ -81,30 +81,30 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12 animate-view-fade">
-      {/* Header do TetStats */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-6 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#191c28] to-[#12141c] border border-[var(--accent-border)] shadow-xl">
-        <div className="space-y-1">
+      {/* Header do TetStats (Alinhado em Linha Única sem Quebra do Botão Compartilhar) */}
+      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 p-5 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#191c28] to-[#12141c] border border-[var(--accent-border)] shadow-xl">
+        <div className="space-y-1 min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-[var(--accent-text)] uppercase tracking-wider bg-[var(--accent-subtle)] px-2.5 py-1 rounded-md border border-[var(--accent-border)] flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+            <span className="text-[11px] font-bold text-[var(--accent-text)] uppercase tracking-wider bg-[var(--accent-subtle)] px-2.5 py-0.5 rounded-md border border-[var(--accent-border)] inline-flex items-center gap-1.5">
+              <Sparkles className="w-3 h-3 text-[var(--accent-text)]" />
               {timeframeLabel}
             </span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight flex items-center gap-2.5">
-            <Flame className="w-7 h-7 text-[var(--accent)] fill-current" />
-            Estatísticas de Reprodução
+          <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight flex items-center gap-2 whitespace-nowrap">
+            <Flame className="w-6 h-6 text-[var(--accent)] fill-current shrink-0" />
+            <span>Estatísticas de Reprodução</span>
           </h1>
           <p className="text-xs text-[#8c91a4]">
             Análise local contínua persistida no seu SQLite do TetPlayer.
           </p>
         </div>
 
-        {/* Filtros de Período e Limpar */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="flex items-center bg-[#141724] p-1 rounded-xl border border-[#232736]">
+        {/* Filtros de Período, Limpar e Compartilhar alinhados na mesma linha */}
+        <div className="flex items-center gap-2 shrink-0 flex-nowrap">
+          <div className="flex items-center bg-[#141724] p-1 h-9 rounded-xl border border-[#232736] shrink-0">
             <button
               onClick={() => setTimeframe(7)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 timeframe === 7
                   ? "bg-[var(--accent)] text-white shadow-md shadow-[var(--accent-glow)]"
                   : "text-[#8c91a4] hover:text-white"
@@ -114,7 +114,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
             </button>
             <button
               onClick={() => setTimeframe(30)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 timeframe === 30
                   ? "bg-[var(--accent)] text-white shadow-md shadow-[var(--accent-glow)]"
                   : "text-[#8c91a4] hover:text-white"
@@ -124,7 +124,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
             </button>
             <button
               onClick={() => setTimeframe(null)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`px-2.5 h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 timeframe === null
                   ? "bg-[var(--accent)] text-white shadow-md shadow-[var(--accent-glow)]"
                   : "text-[#8c91a4] hover:text-white"
@@ -140,7 +140,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
             disabled={!stats || stats.total_plays === 0}
             title="Limpar Histórico de Estatísticas"
             aria-label="Limpar Histórico de Estatísticas"
-            className="p-2 rounded-xl text-[#71778c] hover:text-[var(--accent-text)] hover:bg-[var(--accent-subtle)] border border-[#232736] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-[#71778c] hover:text-[var(--accent-text)] hover:bg-[var(--accent-subtle)] border border-[#232736] transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
           >
             <Trash2 className="w-4 h-4" />
           </button>
@@ -149,7 +149,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
             <button
               onClick={() => setIsShareModalOpen(true)}
               title="Compartilhar Cartão de Resumo nas Redes"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-white bg-[var(--accent)] hover:opacity-90 shadow-md shadow-[var(--accent-glow)] border border-[var(--accent-border)] transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 h-9 rounded-xl text-xs font-bold text-white bg-[var(--accent)] hover:opacity-90 shadow-md shadow-[var(--accent-glow)] border border-[var(--accent-border)] transition-opacity cursor-pointer whitespace-nowrap shrink-0"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span>Compartilhar</span>
@@ -282,7 +282,7 @@ export const StatsView = React.memo(function StatsView({ onPlayTrack }: StatsVie
                       </div>
 
                       <span className="text-xs font-mono text-[var(--accent-text)] font-semibold bg-[var(--accent-subtle)] px-2 py-1 rounded-md border border-[var(--accent-border)] shrink-0">
-                        {artist.play_count} plays
+                        {artist.play_count} {artist.play_count === 1 ? "vez" : "vezes"}
                       </span>
                     </div>
                   );

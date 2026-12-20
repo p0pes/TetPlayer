@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Playlist, Track, Album, AlbumDetail, ArtistDetail } from "../types";
 import { clearLyricsCache } from "../hooks/useLyrics";
+import { clearRomajiMemoryCache } from "./romaji";
 import { LikesService } from "./likes";
 
 export const DOWNLOADED_TRACK_IDS_KEY = "tetplayer_downloaded_track_ids";
@@ -460,9 +461,10 @@ export const LocalCacheService = {
         console.warn("Falha ao limpar cache SQLite nativo:", err);
       }
 
-      // Limpa cache em memória de letras sincronizadas
+      // Limpa cache em memória de letras sincronizadas e romanizações
       try {
         clearLyricsCache();
+        clearRomajiMemoryCache();
       } catch {
         // ignore
       }

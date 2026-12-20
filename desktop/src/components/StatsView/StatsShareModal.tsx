@@ -292,8 +292,8 @@ export function StatsShareModal({
         ctx.font = "bold 15px Inter, system-ui, sans-serif";
         ctx.fillText(`#${i + 1}`, 104, rowY + 31);
 
-        // Contador de Plays (alinhado à direita com largura medida)
-        const playsLabel = `${a.play_count} plays`;
+        // Contador de reproduções (alinhado à direita com largura medida)
+        const playsLabel = `${a.play_count} ${a.play_count === 1 ? "vez" : "vezes"}`;
         ctx.fillStyle = theme.text;
         ctx.font = "bold 13px Inter, system-ui, sans-serif";
         const playsWidth = ctx.measureText(playsLabel).width;

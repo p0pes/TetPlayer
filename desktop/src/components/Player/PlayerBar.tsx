@@ -20,6 +20,8 @@ import {
 import { usePlayer } from "../../context/PlayerContext";
 import { TimelineScrubber } from "./TimelineScrubber";
 import { SpectrumVisualizer } from "../Visualizer/SpectrumVisualizer";
+import { AudioOutputControl } from "./AudioOutputControl";
+import { SleepTimerControl } from "./SleepTimerControl";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useLikedTrack } from "../../services/likes";
 
@@ -50,6 +52,10 @@ export const PlayerBar = memo(function PlayerBar() {
     toggleMute,
     toggleShowQueue,
     toggleShowLyrics,
+    sleepTimerMode,
+    sleepTimerEndAt,
+    startSleepTimer,
+    cancelSleepTimer,
     outputRoute,
     mobileHubInfo,
     isMobileHubModalOpen,
@@ -291,8 +297,8 @@ export const PlayerBar = memo(function PlayerBar() {
         />
       </div>
 
-      {/* Fila, Letras, Visualizador & Volume (100% Iconográfico + Scroll 0-Cliques) */}
-      <div className="flex items-center justify-end gap-1.5 sm:gap-2 w-[28%] min-w-0 max-w-[280px]">
+      {/* Fila, Letras, Sleep Timer, Mobile Hub, Saída de Áudio & Volume (100% Iconográfico + Scroll 0-Cliques) */}
+      <div className="flex items-center justify-end gap-1 sm:gap-1.5 w-[31%] min-w-0 max-w-[360px]">
         {/* Visualizador de Áudio Mini Silencioso (Sem Rótulo Textual) */}
         <div
           title={isPlaying ? "Reproduzindo áudio" : "Áudio em pausa"}
@@ -339,6 +345,15 @@ export const PlayerBar = memo(function PlayerBar() {
           )}
         </button>
 
+        {/* Temporizador de Suspensão (Sleep Timer com Fade-Out — Item 4.4) */}
+        <SleepTimerControl
+          mode={sleepTimerMode}
+          endAt={sleepTimerEndAt}
+          disabled={!currentTrack}
+          onStart={startSleepTimer}
+          onCancel={cancelSleepTimer}
+        />
+
         {/* Botão TetPlayer Mobile Hub (Conexão Wi-Fi / Roteamento Celular) */}
         <button
           type="button"
@@ -365,6 +380,9 @@ export const PlayerBar = memo(function PlayerBar() {
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 absolute bottom-1 left-1/2 -translate-x-1/2" />
           )}
         </button>
+
+        {/* Seletor Rápido de Saída de Áudio (setSinkId / DAC / Fone — Item 1.3) */}
+        <AudioOutputControl />
 
         {/* Volume (Com suporte a Scroll do Mouse em 0 Cliques via passive: false) */}
         <div

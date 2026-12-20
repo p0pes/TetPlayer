@@ -442,6 +442,12 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
   // ==========================================
   // VARIANT: FULL (NowPlayingDrawer / Telas Imersivas)
   // ==========================================
+  const fullContainerClass = isPlaying
+    ? "relative w-full flex items-center justify-center p-3 rounded-2xl bg-white/[0.03] border border-white/[0.07] backdrop-blur-sm overflow-hidden transition-colors duration-300"
+    : "relative w-full flex items-center justify-center p-3 rounded-2xl bg-white/[0.02] border border-white/[0.05] backdrop-blur-sm overflow-hidden transition-colors duration-300";
+  const fullGlowClass = isPlaying
+    ? "absolute inset-0 opacity-30 pointer-events-none transition-opacity duration-300"
+    : "absolute inset-0 opacity-15 pointer-events-none transition-opacity duration-300";
 
   // ESTILO 1: BLOCOS HI-FI (LEDs segmentados estilo receiver vintage)
   if (visualizerStyle === "blocks" || visualizerStyle === "wave") {
@@ -449,11 +455,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     return (
       <div
         ref={rootRef}
-        className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
+        className={`${fullContainerClass} ${className}`}
         aria-hidden="true"
       >
         <div
-          className="absolute inset-0 opacity-35 pointer-events-none"
+          className={fullGlowClass}
           style={{
             background:
               "radial-gradient(ellipse at center, var(--accent-glow) 0%, transparent 70%)",
@@ -506,11 +512,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     return (
       <div
         ref={rootRef}
-        className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
+        className={`${fullContainerClass} ${className}`}
         aria-hidden="true"
       >
         <div
-          className="absolute inset-0 opacity-35 pointer-events-none"
+          className={fullGlowClass}
           style={{
             background:
               "radial-gradient(ellipse at center, var(--accent-glow) 0%, transparent 70%)",
@@ -553,11 +559,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
     return (
       <div
         ref={rootRef}
-        className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
+        className={`${fullContainerClass} ${className}`}
         aria-hidden="true"
       >
         <div
-          className="absolute inset-0 opacity-35 pointer-events-none"
+          className={fullGlowClass}
           style={{
             background:
               "radial-gradient(ellipse at center, var(--accent-glow) 0%, transparent 70%)",
@@ -599,11 +605,11 @@ export const SpectrumVisualizer = memo(function SpectrumVisualizer({
   return (
     <div
       ref={rootRef}
-      className={`relative w-full flex items-center justify-center p-3 rounded-2xl bg-[#0c0e15]/70 border border-[#1f2434] shadow-inner backdrop-blur-md overflow-hidden ${className}`}
+      className={`${fullContainerClass} ${className}`}
       aria-hidden="true"
     >
       <div
-        className="absolute inset-0 opacity-35 pointer-events-none"
+        className={fullGlowClass}
         style={{
           background:
             "radial-gradient(ellipse at center, var(--accent-glow) 0%, transparent 70%)",

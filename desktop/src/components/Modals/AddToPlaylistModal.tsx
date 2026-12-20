@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
-import { ListPlus, X, Search, Loader2, Music, Plus, Check, Disc3 } from "lucide-react";
+import { ListPlus, X, Search, Loader2, Music, Plus, Check, Disc3, AlertTriangle } from "lucide-react";
 import { Playlist, Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
 import { humanizeApiError } from "../../utils/errors";
+import { getExistingTrackCountByPlaylist } from "../../services/libraryIndex";
 
 interface AddToPlaylistModalProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   const [addingToId, setAddingToId] = useState<string | null>(null);
   const [addedToId, setAddedToId] = useState<string | null>(null);
   const [addProgress, setAddProgress] = useState<{ current: number; total: number } | null>(null);
+  const [confirmDuplicatePlaylistId, setConfirmDuplicatePlaylistId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const isAddingRef = useRef(false);
@@ -54,6 +56,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
       setAddingToId(null);
       setAddedToId(null);
       setAddProgress(null);
+      setConfirmDuplicatePlaylistId(null);
       setError(null);
       isAddingRef.current = false;
       addedTrackIdsByPlaylistRef.current.clear();
@@ -89,10 +92,25 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
     return available.filter((p) => p.title.toLowerCase().includes(q));
   }, [playlists, searchQuery]);
 
+  const existingCountByPlaylist = useMemo(
+    () => (isOpen ? getExistingTrackCountByPlaylist(filteredPlaylists, targetTracks) : new Map<string, number>()),
+    [isOpen, filteredPlaylists, targetTracks]
+  );
+
   if (!shouldRender || targetTracks.length === 0) return null;
 
   const handleSelectPlaylist = async (playlist: Playlist) => {
     if (isAddingRef.current || addingToId) return;
+
+    // Aviso anti-duplicata no 1º clique quando a música já está na playlist (Item 5.5)
+    const alreadyCount = existingCountByPlaylist.get(playlist.id) ?? 0;
+    const isFullDuplicate = !isMultiple && alreadyCount > 0;
+    if (isFullDuplicate && confirmDuplicatePlaylistId !== playlist.id) {
+      setConfirmDuplicatePlaylistId(playlist.id);
+      return;
+    }
+
+    setConfirmDuplicatePlaylistId(null);
     isAddingRef.current = true;
     try {
       setAddingToId(playlist.id);
@@ -217,6 +235,19 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
           </div>
         )}
 
+        {/* Aviso Anti-Duplicata */}
+        {confirmDuplicatePlaylistId && !error && (
+          <div
+            role="status"
+            className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs shrink-0 animate-view-fade"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              Esta música já está nesta playlist. Clique novamente na playlist para adicionar duplicata mesmo assim.
+            </span>
+          </div>
+        )}
+
         {/* Barra de Busca e Botão Nova Playlist */}
         <div className="flex items-center gap-2 shrink-0">
           <div className="relative flex-1">
@@ -256,6 +287,8 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
             filteredPlaylists.map((pl) => {
               const isSelected = addingToId === pl.id;
               const isDone = addedToId === pl.id;
+              const existingCount = existingCountByPlaylist.get(pl.id) ?? 0;
+              const isAwaitingDuplicateConfirm = confirmDuplicatePlaylistId === pl.id;
 
               return (
                 <button
@@ -266,8 +299,12 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                   className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer text-left ${
                     isDone
                       ? "bg-emerald-950/40 border-emerald-600/50 text-emerald-300"
+                      : isAwaitingDuplicateConfirm
+                      ? "bg-amber-950/35 border-amber-500/50 text-amber-100"
                       : isSelected
                       ? "bg-[var(--accent-subtle)] border-[var(--accent)] text-white"
+                      : existingCount > 0
+                      ? "bg-emerald-950/20 border-emerald-500/25 hover:border-emerald-400/45 text-[#d1d5db] hover:text-white"
                       : "bg-[#141724]/70 border-[#202538] hover:border-[#323952] hover:bg-[#1a1f30] text-[#c4c8d8] hover:text-white"
                   }`}
                 >
@@ -286,7 +323,16 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                       )}
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold truncate">{pl.title}</p>
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="text-xs font-semibold truncate">{pl.title}</p>
+                        {existingCount > 0 && !isDone && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-[10px] font-semibold text-emerald-300">
+                            {isMultiple
+                              ? `${existingCount} já ${existingCount === 1 ? "existe" : "existem"}`
+                              : "Já contém"}
+                          </span>
+                        )}
+                      </div>
                       {pl.track_count && (
                         <p className="text-[10px] text-[#71778c] truncate">
                           {pl.track_count}

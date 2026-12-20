@@ -100,6 +100,7 @@ export interface PlaybackStats {
 }
 
 export type RepeatMode = "off" | "all" | "one";
+export type SleepTimerMode = "off" | "minutes" | "end_of_track";
 export type NowPlayingTab = "queue" | "lyrics";
 export type NowPlayingMediaMode = "music" | "video";
 export type ActiveTab = "library" | "search" | "stats";
@@ -108,6 +109,24 @@ export interface PlaybackSyncEvent {
   type: "seek" | "play" | "pause";
   time: number;
   isPlaying: boolean;
+}
+
+export interface CounterpartSegment {
+  audio_start_ms: number;
+  video_start_ms: number;
+  duration_ms: number;
+}
+
+export interface VideoCounterpartInfo {
+  source_video_id: string;
+  audio_video_id: string;
+  music_video_id: string;
+  has_distinct_counterpart: boolean;
+  source_type: string;
+  resolution_source: string;
+  audio_duration_seconds?: number | null;
+  video_duration_seconds?: number | null;
+  segments?: CounterpartSegment[];
 }
 
 export interface YouTubePlayerEvent {

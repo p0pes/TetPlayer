@@ -116,7 +116,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
             : "transform 1.4s cubic-bezier(0.16, 1, 0.3, 1)",
           willChange: "transform",
         }}
-        className="relative group/motion z-10 w-44 h-44 sm:w-60 sm:h-60 lg:w-72 lg:h-72 max-w-[32vh] max-h-[32vh] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] border border-white/20 shrink-0 bg-[#141724] select-none"
+        className="relative group/motion z-10 w-48 h-48 sm:w-64 sm:h-64 lg:w-80 lg:h-80 xl:w-[360px] xl:h-[360px] max-w-[44vh] max-h-[44vh] aspect-square rounded-2xl sm:rounded-3xl overflow-hidden shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] border border-white/20 shrink-0 bg-[#141724] select-none"
       >
         {artworkUrl ? (
           <img

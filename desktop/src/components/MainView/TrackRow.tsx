@@ -8,6 +8,7 @@ import {
   GripVertical,
   Heart,
   CheckCircle2,
+  BookmarkCheck,
   ListPlus,
   Check,
 } from "lucide-react";
@@ -25,6 +26,7 @@ interface TrackRowProps {
   isPlaying: boolean;
   isLoadingThis: boolean;
   playlistId?: string;
+  savedInPlaylists?: string[];
   canReorder?: boolean;
   isDraggingThis?: boolean;
   dropPosition?: "before" | "after" | null;
@@ -42,6 +44,7 @@ export const TrackRow = React.memo(function TrackRow({
   isPlaying,
   isLoadingThis,
   playlistId,
+  savedInPlaylists,
   canReorder = false,
   isDraggingThis = false,
   dropPosition = null,
@@ -209,6 +212,15 @@ export const TrackRow = React.memo(function TrackRow({
             >
               {track.title}
             </span>
+            {savedInPlaylists && savedInPlaylists.length > 0 && (
+              <span
+                title={`Já salva em: ${savedInPlaylists.join(", ")}`}
+                className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-500/12 border border-emerald-500/25 text-[10px] font-semibold text-emerald-300"
+              >
+                <BookmarkCheck className="w-3 h-3 shrink-0" />
+                <span className="hidden sm:inline">Na biblioteca</span>
+              </span>
+            )}
             {isDownloading ? (
               <Loader2
                 className="w-3.5 h-3.5 text-[var(--accent)] animate-spin shrink-0"

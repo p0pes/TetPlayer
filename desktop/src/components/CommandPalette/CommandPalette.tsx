@@ -468,7 +468,11 @@ function CommandPaletteContent({
                             onPlayAlbumQuick(entry.album, e);
                           }
                         }}
-                        className="w-7 h-7 rounded-full bg-[var(--accent)] text-white flex items-center justify-center hover:opacity-90 transition-opacity cursor-pointer shadow-sm"
+                        className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-[var(--accent)] text-white hover:opacity-90 shadow-sm"
+                            : "bg-white/[0.04] text-[#63697e] hover:bg-[var(--accent)] hover:text-white"
+                        }`}
                       >
                         <Play className="w-3 h-3 fill-current ml-0.5" />
                       </button>

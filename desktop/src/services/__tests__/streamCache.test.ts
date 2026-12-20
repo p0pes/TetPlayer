@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { fetchStreamInfoCached, prefetchStreamInfo, clearStreamCache, getCachedStreamInfo } from "../streamCache";
+import {
+  fetchStreamInfoCached,
+  prefetchStreamInfo,
+  clearStreamCache,
+  getCachedStreamInfo,
+  fetchVideoCounterpartCached,
+  getCachedVideoCounterpart,
+  mapCounterpartTimestamp,
+} from "../streamCache";
 import { invoke } from "@tauri-apps/api/core";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -109,6 +117,39 @@ describe("StreamCache (Cache e Prefetch Instantâneo de Streams)", () => {
     expect(await fetchStreamInfoCached("refresh_vid", 1000, true)).toEqual(freshStream);
     expect(invoke).toHaveBeenCalledTimes(2);
     expect(getCachedStreamInfo("refresh_vid")).toEqual(freshStream);
+  });
+
+  it("deve cachear contraparte oficial (ATV -> OMV) e pré-aquecer o StreamInfo do videoclipe", async () => {
+    const mockCounterpart = {
+      source_video_id: "atv_01",
+      audio_video_id: "atv_01",
+      music_video_id: "omv_99",
+      has_distinct_counterpart: true,
+      source_type: "ATV",
+      resolution_source: "counterpart",
+      audio_duration_seconds: 210,
+      video_duration_seconds: 240,
+      segments: [{ audio_start_ms: 0, video_start_ms: 30000, duration_ms: 210000 }],
+    };
+
+    (invoke as unknown as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) => {
+      if (cmd === "get_video_counterpart") return Promise.resolve(mockCounterpart);
+      return Promise.resolve(null);
+    });
+
+    const first = await fetchVideoCounterpartCached("atv_01", "Song", "Artist");
+    expect(first).toEqual(mockCounterpart);
+    expect(getCachedVideoCounterpart("atv_01")).toEqual(mockCounterpart);
+    expect(invoke).toHaveBeenCalledWith("get_video_counterpart", {
+      videoId: "atv_01",
+      title: "Song",
+      artist: "Artist",
+    });
+    expect(invoke).toHaveBeenCalledWith("get_stream_info", { videoId: "omv_99" });
+
+    // Mapeamento bidirecional usando segmentMap (intro cinematográfica de 30s no clipe)
+    expect(mapCounterpartTimestamp(15, mockCounterpart, "audioToVideo")).toBeCloseTo(45, 2);
+    expect(mapCounterpartTimestamp(45, mockCounterpart, "videoToAudio")).toBeCloseTo(15, 2);
   });
 });
 

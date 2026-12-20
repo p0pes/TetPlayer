@@ -91,12 +91,14 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
   isPlaying,
   onSelectItem,
   onQuickPlayItem,
+  className = "",
 }: {
   item: QuickAccessItem;
   isActivePlaying: boolean;
   isPlaying: boolean;
   onSelectItem: (item: QuickAccessItem) => void;
   onQuickPlayItem: (item: QuickAccessItem, isActivePlaying: boolean, e: React.MouseEvent) => void;
+  className?: string;
 }) {
   const [hasImgError, setHasImgError] = useState(false);
 
@@ -126,15 +128,19 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
         }
       }}
       data-testid="quick-access-card"
-      className={`group relative flex items-center justify-between gap-3 p-2 pr-3 rounded-2xl bg-[#121520]/80 hover:bg-[#171b28]/95 border transition-colors duration-200 cursor-pointer select-none shadow-sm hover:shadow-md hover:shadow-[var(--accent-glow)]/10 ${
+      className={`group relative flex items-center gap-3 p-2 pr-3 rounded-2xl bg-[#121520]/80 hover:bg-[#171b28]/95 border transition-colors duration-200 cursor-pointer select-none shadow-sm hover:shadow-md hover:shadow-[var(--accent-glow)]/10 ${
         isActivePlaying
           ? "border-[var(--accent)] ring-1 ring-[var(--accent-glow)]/35 bg-[#171b29]"
           : item.isPinned
           ? "border-[var(--accent-border)]/70 hover:border-[var(--accent-border)]"
           : "border-[#1f2434] hover:border-[var(--accent-border)]"
-      }`}
+      } ${className}`}
     >
-      <div className="flex items-center gap-3 min-w-0 flex-1">
+      <div
+        className={`flex items-center gap-3 min-w-0 flex-1 ${
+          isActivePlaying ? "pr-11" : ""
+        }`}
+      >
         {/* Miniatura 48x48px com borda de vinil sutil para Álbuns */}
         <div className="relative w-[54px] h-12 shrink-0 flex items-center">
           {isAlbum && (
@@ -193,8 +199,14 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
         </div>
       </div>
 
-      {/* Indicador de Onda + Botão de Play Rápido */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Indicador de Onda + Botão de Play Rápido (sobreposto no hover via GPU sem reflow ou roubo de largura) */}
+      <div
+        className={`absolute right-0 top-0 bottom-0 flex items-center gap-2 pr-2.5 pl-6 rounded-r-2xl pointer-events-none ${
+          isActivePlaying
+            ? ""
+            : "bg-gradient-to-l from-[#171b28] via-[#171b28]/90 to-transparent opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-200"
+        }`}
+      >
         {isActivePlaying && (
           <div className="group-hover:hidden">
             <SubtleWaveIndicator isPlaying={isPlaying} />
@@ -213,10 +225,10 @@ const QuickAccessCard = React.memo(function QuickAccessCard({
               ? `Pausar ${item.title}`
               : `Reproduzir ${item.title} no acesso rápido`
           }
-          className={`w-9 h-9 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer ${
+          className={`w-9 h-9 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-[opacity,transform] duration-200 cursor-pointer pointer-events-auto ${
             isActivePlaying
               ? "opacity-100 scale-100"
-              : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100"
+              : "opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100 focus:opacity-100 focus:scale-100"
           }`}
         >
           {isActivePlaying && isPlaying ? (
@@ -348,7 +360,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
 
   return (
     <div className="space-y-8 animate-view-fade">
-      {/* Seção 1: Acesso Rápido (Fixados & Ouvidos Recentemente) */}
+      {/* Seção 1: Acesso Rápido (Fixados & Ouvidos Recentemente — Grade Sempre Simétrica: 2×4 sm, 3×2 lg, 4×2 xl) */}
       {quickAccessItems.length > 0 && (
         <section className="space-y-3">
           <div className="flex items-center justify-between">
@@ -356,13 +368,10 @@ export const LibraryOverview = React.memo(function LibraryOverview({
               <Sparkles className="w-4 h-4 text-[var(--accent)]" />
               <span>Acesso Rápido — Fixados & Recentes</span>
             </h2>
-            <span className="text-[11px] text-[#63697e]">
-              Clique no card para abrir ou no botão ▶ para tocar
-            </span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-            {quickAccessItems.map((item) => {
+            {quickAccessItems.map((item, idx) => {
               const isActivePlaying = activeCollectionId === item.id;
               return (
                 <QuickAccessCard
@@ -372,6 +381,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
                   isPlaying={isActivePlaying && isPlaying}
                   onSelectItem={handleSelectQuickItem}
                   onQuickPlayItem={handleQuickPlayItem}
+                  className={idx >= 6 ? "lg:hidden xl:flex" : ""}
                 />
               );
             })}

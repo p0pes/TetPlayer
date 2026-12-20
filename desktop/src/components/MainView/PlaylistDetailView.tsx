@@ -1,6 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import {
-  ArrowLeft,
   Music,
   Play,
   Loader2,
@@ -15,6 +14,7 @@ import {
   Download,
   CheckCircle2,
   AlertCircle,
+  Copy,
   Pause,
   RefreshCw,
 } from "lucide-react";
@@ -22,6 +22,7 @@ import { Playlist, Track } from "../../types";
 import { VirtualizedTrackList } from "./VirtualizedTrackList";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { usePlaylistDownload } from "../../services/downloads";
+import { findDuplicatePlaylistTracks } from "../../services/libraryIndex";
 
 export type PlaylistSortOption =
   | "original"
@@ -65,13 +66,14 @@ interface PlaylistDetailViewProps {
   currentTrack: Track | null;
   isPlaying: boolean;
   loadingTrackId: string | null;
-  onBack: () => void;
+  onBack?: () => void;
   onPlayPlaylist: (customTracks?: Track[]) => void;
   onPlayTrack: (track: Track, index: number, customQueue?: Track[]) => void;
   onTogglePlayPause?: () => void;
   onEditPlaylist?: (playlist: Playlist) => void;
   onDeletePlaylist?: (playlist: Playlist) => void;
   onReorderTrack?: (fromIndex: number, toIndex: number) => void;
+  onRemoveDuplicateTracks?: (duplicates: Track[]) => Promise<void>;
   scrollRef: React.RefObject<HTMLElement | null>;
   error?: string | null;
   onRetry?: () => void;
@@ -84,13 +86,13 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
   currentTrack,
   isPlaying,
   loadingTrackId,
-  onBack,
   onPlayPlaylist,
   onPlayTrack,
   onTogglePlayPause,
   onEditPlaylist,
   onDeletePlaylist,
   onReorderTrack,
+  onRemoveDuplicateTracks,
   scrollRef,
   error,
   onRetry,
@@ -170,6 +172,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
   const [searchFilter, setSearchFilter] = useState("");
   const [sortBy, setSortBy] = useState<PlaylistSortOption>("original");
   const [isSortOpen, setIsSortOpen] = useState(false);
+  const [isRemovingDuplicates, setIsRemovingDuplicates] = useState(false);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const sortRef = useRef<HTMLDivElement>(null);
 
@@ -265,6 +268,29 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
 
   const isVirtualCollection = playlist.id === "VLLM" || playlist.id === "OFFLINE_DOWNLOADS";
 
+  // Detector de faixas duplicadas em playlists editáveis (Item 5.3)
+  const duplicateTracks = useMemo(() => {
+    if (isVirtualCollection || tracks.length < 2) return [];
+    return findDuplicatePlaylistTracks(tracks);
+  }, [isVirtualCollection, tracks]);
+
+  const removableDuplicateTracks = useMemo(
+    () => duplicateTracks.filter((t) => Boolean(t.set_video_id)),
+    [duplicateTracks]
+  );
+
+  const handleRemoveDuplicatesClick = useCallback(async () => {
+    if (!onRemoveDuplicateTracks || removableDuplicateTracks.length === 0 || isRemovingDuplicates) {
+      return;
+    }
+    setIsRemovingDuplicates(true);
+    try {
+      await onRemoveDuplicateTracks(removableDuplicateTracks);
+    } finally {
+      setIsRemovingDuplicates(false);
+    }
+  }, [onRemoveDuplicateTracks, removableDuplicateTracks, isRemovingDuplicates]);
+
   const isCurrentPlaylistPlaying = useMemo(() => {
     if (!currentTrack || tracks.length === 0) return false;
     return tracks.some((t) => t.id === currentTrack.id);
@@ -320,16 +346,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
         </div>
 
         <div className="flex-1 space-y-2 text-center sm:text-left min-w-0">
-          <div className="flex items-center justify-center sm:justify-start gap-2.5">
-            <button
-              type="button"
-              onClick={onBack}
-              title="Voltar para a Biblioteca (Alt+←)"
-              aria-label="Voltar para todas as playlists"
-              className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] flex items-center justify-center text-[#8c91a4] hover:text-white transition-all cursor-pointer shrink-0 active:scale-95"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-            </button>
+          <div className="flex items-center justify-center sm:justify-start">
             <span
               className={`text-[11px] font-bold uppercase tracking-widest ${
                 playlist.id === "OFFLINE_DOWNLOADS"
@@ -484,10 +501,20 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                     type="text"
                     value={searchFilter}
                     onChange={(e) => setSearchFilter(e.target.value)}
-                    placeholder="Filtrar nesta playlist... (Ctrl+F)"
+                    placeholder="Filtrar na playlist..."
                     aria-label="Filtrar músicas na playlist"
-                    className="w-full h-10 bg-[#181c28]/90 text-xs text-white placeholder-[#6c7287] pl-8 pr-7 rounded-xl border border-[#272d40] hover:border-[#384056] focus:border-[var(--accent)] focus:outline-none transition-colors"
+                    className={`w-full h-10 bg-[#181c28]/90 text-xs text-white placeholder-[#6c7287] pl-8 rounded-xl border border-[#272d40] hover:border-[#384056] focus:border-[var(--accent)] focus:outline-none transition-colors ${
+                      searchFilter ? "pr-7" : "pr-3 sm:pr-14"
+                    }`}
                   />
+                  {!searchFilter && (
+                    <kbd
+                      aria-hidden="true"
+                      className="hidden sm:inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-[#6c7287] bg-white/[0.04] border border-white/[0.08] rounded-md absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none select-none"
+                    >
+                      Ctrl+F
+                    </kbd>
+                  )}
                   {searchFilter && (
                     <button
                       onClick={() => setSearchFilter("")}
@@ -582,6 +609,42 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
           </div>
         </div>
       </div>
+
+      {/* Aviso Discreto de Duplicatas Detectadas em Playlists Editáveis (Item 5.3) */}
+      {!isVirtualCollection && duplicateTracks.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-200 animate-view-fade"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Copy className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">
+              <strong>
+                {duplicateTracks.length}{" "}
+                {duplicateTracks.length === 1 ? "faixa duplicada" : "faixas duplicadas"}
+              </strong>{" "}
+              {duplicateTracks.length === 1 ? "encontrada" : "encontradas"} nesta playlist.
+            </span>
+          </div>
+          {onRemoveDuplicateTracks && removableDuplicateTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRemoveDuplicatesClick}
+              disabled={isRemovingDuplicates}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/35 text-amber-100 font-semibold transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              {isRemovingDuplicates ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Trash2 className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isRemovingDuplicates ? "Removendo..." : "Remover duplicatas"}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Lista de Faixas com Virtualização */}
       <div className="relative z-10 space-y-2">

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, useCallback } from "react";
-import { AlertCircle, Loader2, RefreshCw, VideoOff, WifiOff } from "lucide-react";
+import { useEffect, useRef, useState, useCallback, CSSProperties } from "react";
+import { AlertCircle, Loader2, Play, RefreshCw, VideoOff, WifiOff } from "lucide-react";
 import {
   PlaybackSyncEvent,
   Track,
@@ -8,21 +8,35 @@ import {
 } from "../../types";
 import { fetchStreamInfoCached, getCachedStreamInfo } from "../../services/streamCache";
 import { useNetworkStatus } from "../../services/network";
+import { handleArtworkError, upgradeArtworkQuality } from "../../utils/artwork";
 
 interface NowPlayingVideoProps {
   track: Track | null;
+  videoId?: string | null;
   isActive: boolean;
   isPlaying: boolean;
   getExactPlaybackTime: () => number;
   subscribePlaybackSync: (listener: (event: PlaybackSyncEvent) => void) => () => void;
   onFrameReadyChange?: (ready: boolean) => void;
   onSwitchToMusic?: () => void;
+  onTogglePlayPause?: () => void;
   className?: string;
 }
 
 type VideoEngineMode = "resolving" | "native" | "iframe" | "error";
 
+const DEFAULT_ASPECT_RATIO = 16 / 9;
+const MIN_ASPECT_RATIO = 9 / 16;
+const MAX_ASPECT_RATIO = 2.39;
+
 let visualIframeCounter = 0;
+
+function normalizeAspectRatio(width?: number | null, height?: number | null): number | null {
+  if (!width || !height || width <= 0 || height <= 0) return null;
+  const ratio = width / height;
+  if (!Number.isFinite(ratio)) return null;
+  return Math.max(MIN_ASPECT_RATIO, Math.min(MAX_ASPECT_RATIO, ratio));
+}
 
 function clampVideoTarget(video: HTMLVideoElement, target: number): number {
   const safe = Math.max(0, Number.isFinite(target) ? target : 0);
@@ -34,21 +48,27 @@ function clampVideoTarget(video: HTMLVideoElement, target: number): number {
 
 export function NowPlayingVideo({
   track,
+  videoId,
   isActive,
   isPlaying,
   getExactPlaybackTime,
   subscribePlaybackSync,
   onFrameReadyChange,
   onSwitchToMusic,
+  onTogglePlayPause,
   className = "",
 }: NowPlayingVideoProps) {
   const { isOnline } = useNetworkStatus();
 
   const [engineMode, setEngineMode] = useState<VideoEngineMode>("resolving");
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<number>(DEFAULT_ASPECT_RATIO);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
   const [isFrameReady, setIsFrameReady] = useState(false);
+  const [hasIframePlayedFrame, setHasIframePlayedFrame] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
 
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const iframeHostRef = useRef<HTMLDivElement | null>(null);
   const iframePlayerRef = useRef<YouTubePlayerInstance | null>(null);
@@ -56,6 +76,8 @@ export function NowPlayingVideo({
 
   const requestIdRef = useRef(0);
   const hasTriedRefreshRef = useRef(false);
+  const engineModeRef = useRef<VideoEngineMode>(engineMode);
+  engineModeRef.current = engineMode;
   const isActiveRef = useRef(isActive);
   isActiveRef.current = isActive;
   const isPlayingRef = useRef(isPlaying);
@@ -65,7 +87,7 @@ export function NowPlayingVideo({
   const onFrameReadyChangeRef = useRef(onFrameReadyChange);
   onFrameReadyChangeRef.current = onFrameReadyChange;
 
-  const trackId = track?.id ?? null;
+  const trackId = videoId ?? track?.id ?? null;
 
   const updateFrameReady = useCallback((ready: boolean) => {
     setIsFrameReady(ready);
@@ -76,6 +98,31 @@ export function NowPlayingVideo({
     hasTriedRefreshRef.current = false;
     setRetryCount((prev) => prev + 1);
   }, []);
+
+  // Mede o palco disponível via ResizeObserver para encaixar qualquer proporção (16:9, 4:3, 1:1, vertical)
+  // ocupando o máximo de área possível sem tarjas pretas e sem estourar a tela
+  useEffect(() => {
+    const node = stageRef.current;
+    if (!node) return;
+
+    const measure = () => {
+      const rect = node.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      const h = Math.floor(rect.height);
+      if (w > 0 && h > 0) {
+        setStageSize((prev) =>
+          prev && prev.width === w && prev.height === h ? prev : { width: w, height: h }
+        );
+      }
+    };
+
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [trackId, isOnline, engineMode, isActive]);
 
   // Notifica reset ao desmontar
   useEffect(() => {
@@ -89,7 +136,9 @@ export function NowPlayingVideo({
     const reqId = ++requestIdRef.current;
     hasTriedRefreshRef.current = false;
     updateFrameReady(false);
+    setHasIframePlayedFrame(false);
     setVideoUrl(null);
+    setAspectRatio(DEFAULT_ASPECT_RATIO);
 
     if (!trackId || !isOnline) {
       setEngineMode("resolving");
@@ -98,6 +147,8 @@ export function NowPlayingVideo({
 
     const cached = getCachedStreamInfo(trackId);
     if (cached?.video_stream_url) {
+      const ratio = normalizeAspectRatio(cached.video_width, cached.video_height);
+      if (ratio) setAspectRatio(ratio);
       setVideoUrl(cached.video_stream_url);
       setEngineMode("native");
       return;
@@ -110,14 +161,18 @@ export function NowPlayingVideo({
       .then((info) => {
         if (cancelled || reqId !== requestIdRef.current) return;
         if (info?.video_stream_url) {
+          const ratio = normalizeAspectRatio(info.video_width, info.video_height);
+          if (ratio) setAspectRatio(ratio);
           setVideoUrl(info.video_stream_url);
           setEngineMode("native");
         } else {
+          setAspectRatio(DEFAULT_ASPECT_RATIO);
           setEngineMode("iframe");
         }
       })
       .catch(() => {
         if (cancelled || reqId !== requestIdRef.current) return;
+        setAspectRatio(DEFAULT_ASPECT_RATIO);
         setEngineMode("iframe");
       });
 
@@ -143,19 +198,24 @@ export function NowPlayingVideo({
         .then((fresh) => {
           if (reqId !== requestIdRef.current) return;
           if (fresh?.video_stream_url && fresh.video_stream_url !== failedUrl) {
+            const ratio = normalizeAspectRatio(fresh.video_width, fresh.video_height);
+            if (ratio) setAspectRatio(ratio);
             setVideoUrl(fresh.video_stream_url);
             setEngineMode("native");
           } else {
+            setAspectRatio(DEFAULT_ASPECT_RATIO);
             setEngineMode("iframe");
           }
         })
         .catch(() => {
           if (reqId !== requestIdRef.current) return;
+          setAspectRatio(DEFAULT_ASPECT_RATIO);
           setEngineMode("iframe");
         });
       return;
     }
 
+    setAspectRatio(DEFAULT_ASPECT_RATIO);
     setEngineMode("iframe");
   }, [trackId, isOnline, videoUrl, updateFrameReady]);
 
@@ -218,7 +278,7 @@ export function NowPlayingVideo({
 
       const rawTarget = explicitTarget !== undefined ? explicitTarget : getExactTimeRef.current();
       const target = clampVideoTarget(video, rawTarget);
-      const drift = target - video.currentTime; // positivo = vídeo atrasado; negativo = vídeo adiantado
+      const drift = target - video.currentTime;
       const absDrift = Math.abs(drift);
 
       if (isPlayingRef.current) {
@@ -274,13 +334,16 @@ export function NowPlayingVideo({
       return;
     }
 
-    // Reativação quente (warm resume): sincroniza no frame exato sem recarregar rede!
     syncNativeVideo(true);
-    if (video && video.readyState >= 2) {
+    if (video && !video.seeking && video.readyState >= 2) {
       updateFrameReady(true);
     }
 
-    // Loop leve por rAF (~120ms) que pausa automaticamente quando a janela está minimizada
+    // Quando pausado, não agenda loop rAF contínuo (seek e play chegam em 0ms via subscribePlaybackSync)
+    if (!isPlaying) {
+      return;
+    }
+
     let rafId = 0;
     let lastCheck = 0;
     const tick = (now: number) => {
@@ -304,7 +367,7 @@ export function NowPlayingVideo({
     return subscribePlaybackSync((event) => {
       if (!isActiveRef.current) return;
 
-      if (engineMode === "native") {
+      if (engineModeRef.current === "native") {
         const video = videoRef.current;
         if (!video || video.readyState < 1) return;
         video.muted = true;
@@ -339,7 +402,7 @@ export function NowPlayingVideo({
             }
           }
         }
-      } else if (engineMode === "iframe" && isIframeReadyRef.current) {
+      } else if (engineModeRef.current === "iframe" && isIframeReadyRef.current) {
         const player = iframePlayerRef.current;
         if (!player) return;
         try {
@@ -369,7 +432,7 @@ export function NowPlayingVideo({
         }
       }
     });
-  }, [isActive, engineMode, subscribePlaybackSync, syncNativeVideo]);
+  }, [isActive, subscribePlaybackSync, syncNativeVideo]);
 
   // 5. Fallback resiliente: YouTube IFrame mudo sincronizado caso o stream direto falhe ou indisponível
   useEffect(() => {
@@ -465,7 +528,10 @@ export function NowPlayingVideo({
             },
             onStateChange: (event: YouTubePlayerEvent) => {
               if (cancelled) return;
-              if (event.data === 1 || event.data === 2) {
+              if (event.data === 1) {
+                setHasIframePlayedFrame(true);
+                updateFrameReady(true);
+              } else if (event.data === 2) {
                 updateFrameReady(true);
               }
             },
@@ -581,12 +647,33 @@ export function NowPlayingVideo({
     }
   }, [engineMode, isActive, isPlaying]);
 
+  // Calcula o maior retângulo com a proporção real do vídeo que cabe dentro do palco (zero tarjas pretas)
+  const fittedFrameStyle: CSSProperties = (() => {
+    if (stageSize && stageSize.width > 0 && stageSize.height > 0) {
+      const stageRatio = stageSize.width / stageSize.height;
+      if (stageRatio > aspectRatio) {
+        const height = stageSize.height;
+        const width = Math.max(1, Math.round(height * aspectRatio));
+        return { width: `${width}px`, height: `${height}px` };
+      }
+      const width = stageSize.width;
+      const height = Math.max(1, Math.round(width / aspectRatio));
+      return { width: `${width}px`, height: `${height}px` };
+    }
+    return {
+      aspectRatio: String(aspectRatio),
+      width: "100%",
+      maxWidth: "100%",
+      maxHeight: "100%",
+    };
+  })();
+
   // Estado Empty: nenhuma faixa selecionada
   if (!track) {
     if (!isActive) return null;
     return (
       <div
-        className={`relative z-20 w-full h-full max-w-[400px] aspect-video rounded-2xl overflow-hidden bg-[#141724] border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2 text-[#8c91a4] ${className}`}
+        className={`relative z-20 w-full max-w-[560px] aspect-video rounded-2xl overflow-hidden bg-[#141724] border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2 text-[#8c91a4] ${className}`}
       >
         <VideoOff className="w-8 h-8 opacity-70" />
         <span className="text-xs font-medium">Nenhuma faixa selecionada</span>
@@ -599,7 +686,7 @@ export function NowPlayingVideo({
     if (!isActive) return null;
     return (
       <div
-        className={`relative z-20 w-full h-full max-w-[400px] aspect-video rounded-2xl overflow-hidden bg-[#141724]/95 backdrop-blur-md border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2.5 px-4 text-center ${className}`}
+        className={`relative z-20 w-full max-w-[560px] aspect-video rounded-2xl overflow-hidden bg-[#141724]/95 backdrop-blur-md border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2.5 px-4 text-center ${className}`}
       >
         <WifiOff className="w-7 h-7 text-[#8c91a4]" />
         <p className="text-xs font-medium text-zinc-300">
@@ -623,7 +710,7 @@ export function NowPlayingVideo({
     if (!isActive) return null;
     return (
       <div
-        className={`relative z-20 w-full h-full max-w-[400px] aspect-video rounded-2xl overflow-hidden bg-[#141724]/95 backdrop-blur-md border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2.5 px-4 text-center ${className}`}
+        className={`relative z-20 w-full max-w-[560px] aspect-video rounded-2xl overflow-hidden bg-[#141724]/95 backdrop-blur-md border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] flex flex-col items-center justify-center gap-2.5 px-4 text-center ${className}`}
       >
         <AlertCircle className="w-7 h-7 text-amber-400/90" />
         <p className="text-xs font-medium text-zinc-200">
@@ -653,9 +740,13 @@ export function NowPlayingVideo({
   }
 
   const isVisible = isActive && isFrameReady;
+  const posterUrl = upgradeArtworkQuality(track.artwork_url, track.id);
+  const showPausedIframePoster =
+    engineMode === "iframe" && !isPlaying && !hasIframePlayedFrame;
 
   return (
     <div
+      ref={stageRef}
       className={`relative w-full h-full flex items-center justify-center ${className}`}
     >
       {/* Pílula discreta de buffer sobre a capa (enquanto o primeiro frame sincroniza — zero flash preto) */}
@@ -669,9 +760,12 @@ export function NowPlayingVideo({
         </div>
       )}
 
-      {/* Superfície de vídeo com transição 100% GPU (opacity + transform) */}
+      {/* Moldura dinâmica sem tarjas pretas com transição 100% GPU (opacity + transform) */}
       <div
-        className={`relative z-20 w-full max-w-[400px] max-h-[32vh] aspect-video rounded-2xl overflow-hidden bg-black border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] shrink-0 select-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
+        data-testid="video-aspect-frame"
+        data-aspect-ratio={aspectRatio.toFixed(3)}
+        style={fittedFrameStyle}
+        className={`relative z-20 rounded-2xl overflow-hidden bg-black border border-white/15 shadow-[0_25px_60px_-15px_rgba(0,0,0,0.95)] shrink-0 select-none transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
           isVisible
             ? "opacity-100 scale-100"
             : "opacity-0 scale-[0.97] pointer-events-none"
@@ -681,24 +775,37 @@ export function NowPlayingVideo({
         {engineMode === "native" && videoUrl && (
           <video
             ref={videoRef}
-            key={track.id}
+            key={trackId ?? track.id}
             muted
             playsInline
             preload="auto"
+            poster={posterUrl}
             aria-label={`Vídeo de ${track.title}`}
             onLoadedMetadata={() => {
+              const video = videoRef.current;
+              if (video) {
+                const realRatio = normalizeAspectRatio(video.videoWidth, video.videoHeight);
+                if (realRatio) setAspectRatio(realRatio);
+              }
               syncNativeVideo(true);
-              if ((videoRef.current?.readyState ?? 0) >= 2) {
+              const v = videoRef.current;
+              if (v && !v.seeking && v.readyState >= 2) {
                 updateFrameReady(true);
               }
             }}
             onLoadedData={() => {
               syncNativeVideo(false);
-              updateFrameReady(true);
+              const v = videoRef.current;
+              if (v && !v.seeking && v.readyState >= 2) {
+                updateFrameReady(true);
+              }
             }}
             onCanPlay={() => {
               syncNativeVideo(false);
-              updateFrameReady(true);
+              const v = videoRef.current;
+              if (v && !v.seeking && v.readyState >= 2) {
+                updateFrameReady(true);
+              }
             }}
             onSeeked={() => {
               if ((videoRef.current?.readyState ?? 0) >= 2) {
@@ -716,11 +823,42 @@ export function NowPlayingVideo({
 
         {/* Fallback Resiliente: YouTube IFrame mudo */}
         {engineMode === "iframe" && (
-          <div
-            ref={iframeHostRef}
-            aria-label={`Vídeo de ${track.title}`}
-            className="w-full h-full pointer-events-none"
-          />
+          <>
+            <div
+              ref={iframeHostRef}
+              aria-label={`Vídeo de ${track.title}`}
+              className="w-full h-full pointer-events-none"
+            />
+            {/* Quando o IFrame ainda não decodificou o primeiro frame em pausa, exibe a capa com botão Play em vez de tela preta */}
+            {showPausedIframePoster && (
+              <div
+                data-testid="video-paused-poster"
+                className="absolute inset-0 z-10 flex items-center justify-center bg-[#0d1018]"
+              >
+                {posterUrl && (
+                  <img
+                    src={posterUrl}
+                    alt={track.title}
+                    referrerPolicy="no-referrer"
+                    onError={(e) => handleArtworkError(e, track.id)}
+                    className="w-full h-full object-cover opacity-80"
+                  />
+                )}
+                <div className="absolute inset-0 bg-black/35 flex items-center justify-center">
+                  {onTogglePlayPause && (
+                    <button
+                      type="button"
+                      onClick={onTogglePlayPause}
+                      aria-label={`Reproduzir vídeo de ${track.title}`}
+                      className="w-14 h-14 rounded-full bg-black/70 hover:bg-[var(--accent)] border border-white/25 text-white flex items-center justify-center shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+                    >
+                      <Play className="w-6 h-6 fill-current ml-0.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

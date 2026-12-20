@@ -178,13 +178,20 @@ export function useYouTubePlayer({
   onTrackEndedRef.current = onTrackEnded;
   onTrackErrorRef.current = onTrackError;
 
-  // Assina mudanças de normalizeVolume sem ler localStorage a cada 80ms
+  // Assina mudanças de normalizeVolume e audioOutputDeviceId (inclui MiniPlayer e resetSettings)
   useEffect(() => {
     nativeAudioEngine.setNormalizeVolume(normalizeVolumeRef.current);
+    const initialDeviceId = SettingsService.getSetting("audioOutputDeviceId") || "";
+    if (initialDeviceId) {
+      nativeAudioEngine.setOutputDevice(initialDeviceId).catch(() => {});
+    }
     return SettingsService.subscribe((settings, key) => {
       if (!key || key === "normalizeVolume") {
         normalizeVolumeRef.current = settings.normalizeVolume;
         nativeAudioEngine.setNormalizeVolume(settings.normalizeVolume);
+      }
+      if (!key || key === "audioOutputDeviceId") {
+        nativeAudioEngine.setOutputDevice(settings.audioOutputDeviceId || "").catch(() => {});
       }
     });
   }, []);
@@ -209,7 +216,7 @@ export function useYouTubePlayer({
   }, []);
 
   const playIframeVideo = useCallback(
-    (videoId: string, seekSec = 0, isManual = false) => {
+    (videoId: string, seekSec = 0, isManual = false, autoPlay = true) => {
       if (currentVideoIdRef.current !== videoId) return;
 
       if (iframeCheckTimerRef.current !== null) {
@@ -218,8 +225,8 @@ export function useYouTubePlayer({
       }
 
       startTransitionGuard();
-      isPlayingRef.current = true;
-      setIsPlaying(true);
+      isPlayingRef.current = autoPlay;
+      setIsPlaying(autoPlay);
       setLoadingTrackId(videoId);
 
       if (ytPlayerRef.current && typeof ytPlayerRef.current.loadVideoById === "function") {
@@ -234,7 +241,14 @@ export function useYouTubePlayer({
         lastAppliedVolumeRef.current = targetVol;
         ytPlayerRef.current.loadVideoById(videoId, seekSec);
         ytPlayerRef.current.setPlaybackRate(1.0);
-        ytPlayerRef.current.playVideo();
+        if (autoPlay) {
+          ytPlayerRef.current.playVideo();
+        } else {
+          ytPlayerRef.current.pauseVideo();
+          activeLoadedVideoIdRef.current = videoId;
+          clearTransitionGuard();
+          setLoadingTrackId(null);
+        }
       } else {
         // Polling resiliente de até 3.5 segundos aguardando o IFrame estar pronto
         let attempts = 0;
@@ -266,9 +280,16 @@ export function useYouTubePlayer({
             lastAppliedVolumeRef.current = targetVol;
             ytPlayerRef.current.loadVideoById(videoId, seekSec);
             ytPlayerRef.current.setPlaybackRate(1.0);
-            ytPlayerRef.current.playVideo();
-            isPlayingRef.current = true;
-            setIsPlaying(true);
+            if (autoPlay) {
+              ytPlayerRef.current.playVideo();
+            } else {
+              ytPlayerRef.current.pauseVideo();
+              activeLoadedVideoIdRef.current = videoId;
+              clearTransitionGuard();
+              setLoadingTrackId(null);
+            }
+            isPlayingRef.current = autoPlay;
+            setIsPlaying(autoPlay);
           } else if (attempts >= maxAttempts) {
             if (iframeCheckTimerRef.current !== null) {
               window.clearInterval(iframeCheckTimerRef.current);
@@ -566,9 +587,10 @@ export function useYouTubePlayer({
   }, [clearTransitionGuard, startTransitionGuard, playIframeVideo, emitPlaybackSync, getExactPlaybackTime]);
 
   const loadAndPlayVideo = useCallback(
-    async (videoId: string, seekSec = 0, isManual = false) => {
+    async (videoId: string, seekSec = 0, isManual = false, autoPlay = true) => {
       const requestId = ++loadRequestIdRef.current;
-      shouldFadeInCurrentTrackRef.current = !isManual && seekSec === 0 && crossfadeSecondsRef.current > 0;
+      shouldFadeInCurrentTrackRef.current =
+        autoPlay && !isManual && seekSec === 0 && crossfadeSecondsRef.current > 0;
       setLoadingTrackId(videoId);
       PerformanceTelemetry.startTrackTransition(videoId, currentVideoIdRef.current);
       currentVideoIdRef.current = videoId;
@@ -581,8 +603,8 @@ export function useYouTubePlayer({
 
       // Feedback otimista imediato sem oscilar Play -> Pause -> Play
       startTransitionGuard();
-      isPlayingRef.current = true;
-      setIsPlaying(true);
+      isPlayingRef.current = autoPlay;
+      setIsPlaying(autoPlay);
 
       // Rota Remota (TetPlayer Mobile): pausa motores locais e delega o streaming ao celular
       if (outputRouteRef.current === "MOBILE_PHONE") {
@@ -631,15 +653,17 @@ export function useYouTubePlayer({
             nativeAudioEngine.setVolume(initialVol);
             lastAppliedNativeVolumeRef.current = initialVol;
 
-            await nativeAudioEngine.play();
-            if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
-              return;
+            if (autoPlay) {
+              await nativeAudioEngine.play();
+              if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+                return;
+              }
             }
             activeLoadedVideoIdRef.current = videoId;
             PerformanceTelemetry.endTrackTransition(videoId);
             clearTransitionGuard();
-            isPlayingRef.current = true;
-            setIsPlaying(true);
+            isPlayingRef.current = autoPlay;
+            setIsPlaying(autoPlay);
             setLoadingTrackId(null);
             // Se estiver online, aquece o streamCache em background para troca instantânea Música -> Vídeo
             if (NetworkService.isOnline()) {
@@ -714,15 +738,17 @@ export function useYouTubePlayer({
         }
 
         try {
-          await nativeAudioEngine.play();
-          if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
-            return;
+          if (autoPlay) {
+            await nativeAudioEngine.play();
+            if (requestId !== loadRequestIdRef.current || currentVideoIdRef.current !== videoId) {
+              return;
+            }
           }
           activeLoadedVideoIdRef.current = videoId;
           PerformanceTelemetry.endTrackTransition(videoId);
           clearTransitionGuard();
-          isPlayingRef.current = true;
-          setIsPlaying(true);
+          isPlayingRef.current = autoPlay;
+          setIsPlaying(autoPlay);
           setLoadingTrackId(null);
           return;
         } catch (err) {
@@ -741,7 +767,7 @@ export function useYouTubePlayer({
 
       // 3. Fallback Instantâneo para o IFrame Player do YouTube:
       activeEngineRef.current = "iframe";
-      playIframeVideo(videoId, seekSec, isManual);
+      playIframeVideo(videoId, seekSec, isManual, autoPlay);
 
       // 4. Em background, busca os dados da faixa (áudio + vídeo) para troca instantânea Música -> Vídeo
       fetchStreamInfoCached(videoId, 5000).catch(() => {});
@@ -879,36 +905,42 @@ export function useYouTubePlayer({
     }
   }, [emitPlaybackSync]);
 
-  const changeVolume = useCallback((newVolume: number) => {
-    const clamped = Math.max(0, Math.min(1, newVolume));
-    volumeRef.current = clamped;
-    isMutedRef.current = false;
-    setVolume(clamped);
-    setIsMuted(false);
-    try {
-      localStorage.setItem("tetplayer_volume", String(clamped));
-      localStorage.setItem("tetplayer_muted", "false");
-    } catch {
-      // ignore
-    }
-
-    if (activeEngineRef.current === "remote") {
-      onRemoteCommandRef.current?.({ action: "SET_VOLUME", volume: clamped });
-      return;
-    }
-
-    if (activeEngineRef.current === "native") {
-      nativeAudioEngine.setVolume(clamped);
-      lastAppliedNativeVolumeRef.current = clamped;
-    } else {
-      const targetVol = Math.round(clamped * 100);
-      if (ytPlayerRef.current && typeof ytPlayerRef.current.setVolume === "function") {
-        ytPlayerRef.current.unMute();
-        ytPlayerRef.current.setVolume(targetVol);
-        lastAppliedVolumeRef.current = targetVol;
+  const changeVolume = useCallback(
+    (newVolume: number, options?: { persist?: boolean }) => {
+      const clamped = Math.max(0, Math.min(1, newVolume));
+      const shouldPersist = options?.persist !== false;
+      volumeRef.current = clamped;
+      isMutedRef.current = false;
+      setVolume(clamped);
+      setIsMuted(false);
+      if (shouldPersist) {
+        try {
+          localStorage.setItem("tetplayer_volume", String(clamped));
+          localStorage.setItem("tetplayer_muted", "false");
+        } catch {
+          // ignore
+        }
       }
-    }
-  }, []);
+
+      if (activeEngineRef.current === "remote") {
+        onRemoteCommandRef.current?.({ action: "SET_VOLUME", volume: clamped });
+        return;
+      }
+
+      if (activeEngineRef.current === "native") {
+        nativeAudioEngine.setVolume(clamped);
+        lastAppliedNativeVolumeRef.current = clamped;
+      } else {
+        const targetVol = Math.round(clamped * 100);
+        if (ytPlayerRef.current && typeof ytPlayerRef.current.setVolume === "function") {
+          ytPlayerRef.current.unMute();
+          ytPlayerRef.current.setVolume(targetVol);
+          lastAppliedVolumeRef.current = targetVol;
+        }
+      }
+    },
+    []
+  );
 
   const toggleMute = useCallback(() => {
     if (isMutedRef.current) {

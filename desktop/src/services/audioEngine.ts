@@ -40,6 +40,7 @@ export class AudioEngine {
   private userVolume = 0.8;
   private isMuted = false;
   private isNormalizeEnabled = false;
+  private outputDeviceId = "";
   private suppressPauseUntil = 0;
   private crossfadeTimerId: ReturnType<typeof setInterval> | null = null;
   private crossfadeGen = 0;
@@ -257,6 +258,38 @@ export class AudioEngine {
     this.isMuted = muted;
     this.applyEffectiveVolume(this.primaryDeck);
     this.applyEffectiveVolume(this.secondaryDeck);
+  }
+
+  /**
+   * Alterna o dispositivo físico de saída de áudio nos dois decks via setSinkId (Item 1.3)
+   */
+  private async applySinkIdToElement(audio: HTMLAudioElement, deviceId: string): Promise<boolean> {
+    const mediaEl = audio as HTMLAudioElement & {
+      setSinkId?: (sinkId: string) => Promise<void>;
+    };
+    if (typeof mediaEl.setSinkId !== "function") {
+      return false;
+    }
+    try {
+      await mediaEl.setSinkId(deviceId);
+      return true;
+    } catch (err) {
+      console.warn("[AudioEngine] Falha ao alternar saída de áudio (setSinkId):", err);
+      return false;
+    }
+  }
+
+  public async setOutputDevice(deviceId: string): Promise<boolean> {
+    this.outputDeviceId = deviceId || "";
+    const [ok1, ok2] = await Promise.all([
+      this.applySinkIdToElement(this.primaryDeck.audio, this.outputDeviceId),
+      this.applySinkIdToElement(this.secondaryDeck.audio, this.outputDeviceId),
+    ]);
+    return ok1 || ok2;
+  }
+
+  public getOutputDeviceId(): string {
+    return this.outputDeviceId;
   }
 
   /**

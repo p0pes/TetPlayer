@@ -71,7 +71,7 @@ describe("PlaylistDetailView (Busca e Ordenação - Item 2.2)", () => {
     expect(screen.getByText("Another One Bites the Dust")).toBeInTheDocument();
 
     // Digita "Queen" no filtro
-    const input = screen.getByPlaceholderText(/filtrar nesta playlist/i);
+    const input = screen.getByPlaceholderText(/filtrar na playlist/i);
     fireEvent.change(input, { target: { value: "Queen" } });
 
     // Apenas faixas do Queen devem estar presentes
@@ -99,7 +99,7 @@ describe("PlaylistDetailView (Busca e Ordenação - Item 2.2)", () => {
       />
     );
 
-    const input = screen.getByPlaceholderText(/filtrar nesta playlist/i);
+    const input = screen.getByPlaceholderText(/filtrar na playlist/i);
     fireEvent.change(input, { target: { value: "Led" } });
     expect(screen.queryByText("Bohemian Rhapsody")).not.toBeInTheDocument();
 
@@ -127,7 +127,7 @@ describe("PlaylistDetailView (Busca e Ordenação - Item 2.2)", () => {
       />
     );
 
-    const input = screen.getByPlaceholderText(/filtrar nesta playlist/i);
+    const input = screen.getByPlaceholderText(/filtrar na playlist/i);
     fireEvent.change(input, { target: { value: "NonExistentTrackXYZ" } });
 
     expect(screen.getByText(/nenhuma música encontrada/i)).toBeInTheDocument();

@@ -182,4 +182,59 @@ describe("SearchView (Busca com Álbuns e Músicas)", () => {
     // E a seção de músicas não deve estar visível
     expect(screen.queryByText(/Músicas \(2\)/i)).toBeNull();
   });
+
+  it("salva buscas recentes, dispara onQuickSearch ao clicar no chip e permite remover itens", () => {
+    localStorage.clear();
+    const onQuickSearch = vi.fn();
+    const scrollRef = { current: document.createElement("div") };
+
+    const { rerender } = render(
+      <SearchView
+        searchQuery="Hatsune Miku"
+        setSearchQuery={vi.fn()}
+        onSearch={vi.fn((e) => e?.preventDefault())}
+        onQuickSearch={onQuickSearch}
+        isSearching={false}
+        searchResults={[]}
+        searchAlbums={[]}
+        currentTrack={null}
+        isPlaying={false}
+        loadingTrackId={null}
+        onPlayTrack={vi.fn()}
+        scrollRef={scrollRef}
+        hasSearched={false}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^buscar$/i }));
+
+    rerender(
+      <SearchView
+        searchQuery=""
+        setSearchQuery={vi.fn()}
+        onSearch={vi.fn()}
+        onQuickSearch={onQuickSearch}
+        isSearching={false}
+        searchResults={[]}
+        searchAlbums={[]}
+        currentTrack={null}
+        isPlaying={false}
+        loadingTrackId={null}
+        onPlayTrack={vi.fn()}
+        scrollRef={scrollRef}
+        hasSearched={false}
+      />
+    );
+
+    expect(screen.getByText("Buscas Recentes")).toBeInTheDocument();
+    const chipBtn = screen.getByRole("button", { name: "Hatsune Miku" });
+    fireEvent.click(chipBtn);
+    expect(onQuickSearch).toHaveBeenCalledWith("Hatsune Miku");
+
+    const removeBtn = screen.getByRole("button", {
+      name: /Remover "Hatsune Miku" das buscas recentes/i,
+    });
+    fireEvent.click(removeBtn);
+    expect(screen.queryByText("Buscas Recentes")).not.toBeInTheDocument();
+  });
 });

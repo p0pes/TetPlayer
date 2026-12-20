@@ -12,6 +12,7 @@ interface VirtualizedTrackListProps {
   isPlaying: boolean;
   loadingTrackId: string | null;
   playlistId?: string;
+  savedTrackMap?: Map<string, string[]>;
   canReorder?: boolean;
   onReorderTrack?: (fromIndex: number, toIndex: number) => void;
   onPlayTrack: (track: Track, index: number) => void;
@@ -25,6 +26,7 @@ export function VirtualizedTrackList({
   isPlaying,
   loadingTrackId,
   playlistId,
+  savedTrackMap,
   canReorder = false,
   onReorderTrack,
   onPlayTrack,
@@ -330,6 +332,7 @@ export function VirtualizedTrackList({
                 isPlaying={isCurrent && isPlaying}
                 isLoadingThis={isLoadingThis}
                 playlistId={playlistId}
+                savedInPlaylists={savedTrackMap?.get(track.id)}
                 canReorder={canReorder}
                 isDraggingThis={dragSourceIndex === idx}
                 dropPosition={getDropPosition(idx)}
@@ -355,6 +358,7 @@ export function VirtualizedTrackList({
         isPlaying={isPlaying}
         loadingTrackId={loadingTrackId}
         playlistId={playlistId}
+        savedTrackMap={savedTrackMap}
         canReorder={canReorder}
         dragSourceIndex={dragSourceIndex}
         getDropPosition={getDropPosition}
@@ -381,6 +385,7 @@ function VirtualContainer({
   isPlaying,
   loadingTrackId,
   playlistId,
+  savedTrackMap,
   canReorder,
   dragSourceIndex,
   getDropPosition,
@@ -476,6 +481,7 @@ function VirtualContainer({
               isPlaying={isCurrent && isPlaying}
               isLoadingThis={isLoadingThis}
               playlistId={playlistId}
+              savedInPlaylists={savedTrackMap?.get(track.id)}
               canReorder={canReorder}
               isDraggingThis={dragSourceIndex === virtualRow.index}
               dropPosition={getDropPosition(virtualRow.index)}

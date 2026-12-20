@@ -13,8 +13,6 @@ import {
   ChevronDown,
   Check,
   X,
-  Plus,
-  RefreshCw,
 } from "lucide-react";
 import { Playlist, Track, AuthSession, ActiveTab, Album, AlbumDetail, ArtistDetail } from "./types";
 import { LocalCacheService } from "./services/cache";
@@ -278,9 +276,41 @@ function AppContent({
   const [auth, setAuth] = useState<AuthSession | null>(null);
   const [isCheckingAuth, setIsCheckingAuth] = useState(false);
 
+function normalizePlaylistItem(pl: Playlist): Playlist {
+  if (pl.id === "VLLM" && pl.title.startsWith("🔥")) {
+    return { ...pl, title: pl.title.replace(/^🔥\s*/, "") };
+  }
+  return pl;
+}
+
+function normalizePlaylistList(list: Playlist[]): Playlist[] {
+  return list.map(normalizePlaylistItem);
+}
+
+function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
+  if (pl.id === "VLLM" || pl.id === "OFFLINE_DOWNLOADS") return pl;
+  const label = `${count} ${count === 1 ? "música" : "músicas"}`;
+  const countRegex = /\d+\s*(?:itens|faixas|músicas|música|songs|tracks|items)\b/i;
+
+  let nextSubtitle = pl.subtitle;
+  if (pl.subtitle && countRegex.test(pl.subtitle)) {
+    nextSubtitle = pl.subtitle.replace(countRegex, label);
+  }
+  const nextTrackCount = pl.track_count !== undefined ? label : undefined;
+
+  if (nextSubtitle === pl.subtitle && nextTrackCount === pl.track_count) {
+    return pl;
+  }
+  return {
+    ...pl,
+    subtitle: nextSubtitle,
+    ...(nextTrackCount !== undefined ? { track_count: nextTrackCount } : {}),
+  };
+}
+
   // Playlists & Biblioteca (com Cache Local Stale-While-Revalidate)
   const [playlists, setPlaylists] = useState<Playlist[]>(() => {
-    return LocalCacheService.getCachedPlaylists() || [];
+    return normalizePlaylistList(LocalCacheService.getCachedPlaylists() || []);
   });
   const [isLoadingPlaylists, setIsLoadingPlaylists] = useState(false);
   const [playlistsError, setPlaylistsError] = useState<string | null>(null);
@@ -431,7 +461,8 @@ function AppContent({
     LocalCacheService.initDbCache().then(() => {
       const cached = LocalCacheService.getCachedPlaylists();
       if (cached && cached.length > 0) {
-        setPlaylists((prev) => (prev.length === 0 ? cached : prev));
+        const normalized = normalizePlaylistList(cached);
+        setPlaylists((prev) => (prev.length === 0 ? normalized : prev));
       }
       const cachedAlbums = LocalCacheService.getCachedAlbums();
       if (cachedAlbums && cachedAlbums.length > 0) {
@@ -484,7 +515,8 @@ function AppContent({
     setIsLoadingPlaylists(true);
     setPlaylistsError(null);
     try {
-      const res = await invoke<Playlist[]>("get_user_playlists");
+      const rawRes = await invoke<Playlist[]>("get_user_playlists");
+      const res = Array.isArray(rawRes) ? normalizePlaylistList(rawRes) : rawRes;
       if (res && res.length > 1) {
         setPlaylists(res);
         LocalCacheService.saveCachedPlaylists(res);
@@ -607,6 +639,31 @@ function AppContent({
             : tracks;
         setPlaylistTracks(finalTracks);
         LocalCacheService.saveCachedPlaylistTracks(playlist.id, finalTracks);
+
+        // Sincroniza a contagem real de faixas reproduzíveis na Sidebar e na Biblioteca
+        // (evita divergência como "114 itens" na Sidebar vs "113 músicas" quando há vídeos removidos)
+        if (playlist.id !== "VLLM" && playlist.id !== "OFFLINE_DOWNLOADS") {
+          const actualCount = finalTracks.length;
+          setPlaylists((prev) => {
+            let changed = false;
+            const updated = prev.map((p) => {
+              if (p.id !== playlist.id) return p;
+              const synced = syncPlaylistTrackCount(p, actualCount);
+              if (synced !== p) changed = true;
+              return synced;
+            });
+            if (changed) {
+              LocalCacheService.saveCachedPlaylists(updated);
+              return updated;
+            }
+            return prev;
+          });
+          setSelectedPlaylist((prev) =>
+            prev && prev.id === playlist.id
+              ? syncPlaylistTrackCount(prev, actualCount)
+              : prev
+          );
+        }
       }
     } catch (err) {
       if (activePlaylistRequestIdRef.current === playlist.id) {
@@ -1012,8 +1069,33 @@ function AppContent({
           setPlaylistTracks((prev) => {
             const updated = [...prev, track];
             LocalCacheService.saveCachedPlaylistTracks(playlist.id, updated);
+            setPlaylists((prevPlaylists) => {
+              const nextPlaylists = prevPlaylists.map((p) =>
+                p.id === playlist.id ? syncPlaylistTrackCount(p, updated.length) : p
+              );
+              LocalCacheService.saveCachedPlaylists(nextPlaylists);
+              return nextPlaylists;
+            });
             return updated;
           });
+        } else {
+          // Mantém o cache local da playlist atualizado mesmo quando adicionada a partir da Busca (Item 5.5)
+          const cached = LocalCacheService.getCachedPlaylistTracks(playlist.id);
+          if (cached) {
+            const updated = [...cached, track];
+            LocalCacheService.saveCachedPlaylistTracks(playlist.id, updated);
+            setPlaylists((prevPlaylists) => {
+              const nextPlaylists = prevPlaylists.map((p) =>
+                p.id === playlist.id ? syncPlaylistTrackCount(p, updated.length) : p
+              );
+              LocalCacheService.saveCachedPlaylists(nextPlaylists);
+              return nextPlaylists;
+            });
+          }
+        }
+
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("tetplayer:library-tracks-changed"));
         }
 
         showPlaylistToast(`"${track.title}" adicionada a "${playlist.title}"!`);
@@ -1050,6 +1132,16 @@ function AppContent({
         });
 
         LocalCacheService.saveCachedPlaylistTracks(playlistId, updatedTracks);
+        setPlaylists((prevPlaylists) => {
+          const nextPlaylists = prevPlaylists.map((p) =>
+            p.id === playlistId ? syncPlaylistTrackCount(p, updatedTracks.length) : p
+          );
+          LocalCacheService.saveCachedPlaylists(nextPlaylists);
+          return nextPlaylists;
+        });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("tetplayer:library-tracks-changed"));
+        }
         showPlaylistToast(`"${track.title}" removida da playlist.`);
       } catch (err) {
         // Rollback seguro sem corromper outra playlist aberta durante o await
@@ -1255,11 +1347,22 @@ function AppContent({
       }
     };
 
+    const handleSaveQueueAsPlaylist = (e: Event) => {
+      const customEvent = e as CustomEvent<{ tracks: Track[] }>;
+      const tracks = customEvent.detail?.tracks;
+      if (tracks && tracks.length > 0) {
+        setPendingTracksForNewPlaylist(tracks);
+        setCreatePlaylistInitialTitle("Fila do TetPlayer");
+        setIsCreatePlaylistOpen(true);
+      }
+    };
+
     window.addEventListener("tetplayer:open-add-to-playlist", handleOpenAddToPlaylist);
     window.addEventListener("tetplayer:open-add-tracks-to-playlist", handleOpenAddTracksToPlaylist);
     window.addEventListener("tetplayer:remove-from-playlist", handleRemoveFromPlaylist);
     window.addEventListener("tetplayer:collection-context-menu", handleCollectionContextMenu);
     window.addEventListener("tetplayer:toast", handleToastEvent);
+    window.addEventListener("tetplayer:save-queue-as-playlist", handleSaveQueueAsPlaylist);
 
     return () => {
       window.removeEventListener("tetplayer:open-add-to-playlist", handleOpenAddToPlaylist);
@@ -1267,8 +1370,73 @@ function AppContent({
       window.removeEventListener("tetplayer:remove-from-playlist", handleRemoveFromPlaylist);
       window.removeEventListener("tetplayer:collection-context-menu", handleCollectionContextMenu);
       window.removeEventListener("tetplayer:toast", handleToastEvent);
+      window.removeEventListener("tetplayer:save-queue-as-playlist", handleSaveQueueAsPlaylist);
     };
   }, [handleRemoveTrackFromPlaylist, showPlaylistToast]);
+
+  const handleRemoveDuplicateTracks = useCallback(
+    async (duplicates: Track[]) => {
+      const targetPlaylist = selectedPlaylistRef.current;
+      if (!targetPlaylist || duplicates.length === 0) return;
+
+      const playlistId = targetPlaylist.id;
+      const removable = duplicates.filter((t) => Boolean(t.set_video_id));
+      if (removable.length === 0) return;
+
+      const removedSetIds = new Set<string>();
+      for (const dup of removable) {
+        if (!dup.set_video_id) continue;
+        try {
+          await invoke("remove_track_from_playlist", {
+            playlistId,
+            videoId: dup.id,
+            setVideoId: dup.set_video_id,
+          });
+          removedSetIds.add(dup.set_video_id);
+        } catch (err) {
+          console.warn("[App] Falha ao remover duplicata da playlist:", dup.title, err);
+        }
+      }
+
+      if (removedSetIds.size === 0) {
+        showPlaylistToast("Não foi possível remover as duplicatas no momento.");
+        return;
+      }
+
+      if (selectedPlaylistRef.current?.id === playlistId) {
+        setPlaylistTracks((prev) => {
+          const next = prev.filter(
+            (t) => !t.set_video_id || !removedSetIds.has(t.set_video_id)
+          );
+          LocalCacheService.saveCachedPlaylistTracks(playlistId, next);
+          setPlaylists((prevPlaylists) => {
+            const updated = prevPlaylists.map((p) =>
+              p.id === playlistId ? syncPlaylistTrackCount(p, next.length) : p
+            );
+            LocalCacheService.saveCachedPlaylists(updated);
+            return updated;
+          });
+          setSelectedPlaylist((prevSel) =>
+            prevSel && prevSel.id === playlistId
+              ? syncPlaylistTrackCount(prevSel, next.length)
+              : prevSel
+          );
+          return next;
+        });
+      }
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("tetplayer:library-tracks-changed"));
+      }
+
+      showPlaylistToast(
+        `${removedSetIds.size} ${
+          removedSetIds.size === 1 ? "duplicata removida" : "duplicatas removidas"
+        } de "${targetPlaylist.title}"!`
+      );
+    },
+    [showPlaylistToast]
+  );
 
   const handleSearch = useCallback(async (e?: React.FormEvent, customQuery?: string) => {
     if (e) e.preventDefault();
@@ -2114,6 +2282,7 @@ function AppContent({
                         onEditPlaylist={(pl) => setEditingPlaylist(pl)}
                         onDeletePlaylist={(pl) => setDeletingPlaylist(pl)}
                         onReorderTrack={handleReorderPlaylistTrack}
+                        onRemoveDuplicateTracks={handleRemoveDuplicateTracks}
                         onPlayPlaylist={(customTracks) => {
                           const rawQueue =
                             customTracks && customTracks.length > 0 ? customTracks : playlistTracks;
@@ -2165,19 +2334,19 @@ function AppContent({
                       />
                     ) : (
                       <div className="space-y-6">
-                        {/* Barra de Ferramentas Unificada da Biblioteca (Eixo 2) */}
-                        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-3 border-b border-white/5">
+                        {/* Barra de Ferramentas Unificada da Biblioteca em Linha Única (sem duplicar + e Sincronizar da Sidebar) */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/5">
                           {/* Segmented Control Limpo: Tudo | Playlists | Álbuns (Animação de Slide 144 FPS) */}
-                          <div className="relative inline-flex items-center p-1 bg-[#12141f] border border-[#272c3f] rounded-xl select-none self-start">
+                          <div className="relative inline-flex items-center p-1 bg-[#12141f] border border-[#272c3f] rounded-xl select-none shrink-0">
                             <div
-                              className="absolute top-1 bottom-1 w-24 rounded-lg bg-[var(--accent)] shadow-md shadow-[var(--accent-glow)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
+                              className="absolute top-1 bottom-1 w-[86px] rounded-lg bg-[var(--accent)] shadow-md shadow-[var(--accent-glow)] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
                               style={{
                                 transform:
                                   librarySection === "all"
                                     ? "translate3d(0px, 0, 0)"
                                     : librarySection === "playlists"
-                                      ? "translate3d(96px, 0, 0)"
-                                      : "translate3d(192px, 0, 0)",
+                                      ? "translate3d(86px, 0, 0)"
+                                      : "translate3d(172px, 0, 0)",
                               }}
                             />
 
@@ -2185,7 +2354,7 @@ function AppContent({
                               type="button"
                               onClick={() => setLibrarySection("all")}
                               title={`Tudo (${displayedPlaylists.length + displayedAlbums.length} itens)`}
-                              className={`relative z-10 w-24 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "all"
+                              className={`relative z-10 w-[86px] flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "all"
                                 ? "text-white font-bold"
                                 : "text-[#8c91a4] hover:text-white"
                                 }`}
@@ -2198,7 +2367,7 @@ function AppContent({
                               type="button"
                               onClick={() => setLibrarySection("playlists")}
                               title={`Playlists (${displayedPlaylists.length})`}
-                              className={`relative z-10 w-24 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "playlists"
+                              className={`relative z-10 w-[86px] flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "playlists"
                                 ? "text-white font-bold"
                                 : "text-[#8c91a4] hover:text-white"
                                 }`}
@@ -2211,7 +2380,7 @@ function AppContent({
                               type="button"
                               onClick={() => setLibrarySection("albums")}
                               title={`Álbuns (${displayedAlbums.length})`}
-                              className={`relative z-10 w-24 flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "albums"
+                              className={`relative z-10 w-[86px] flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold transition-colors duration-200 cursor-pointer ${librarySection === "albums"
                                 ? "text-white font-bold"
                                 : "text-[#8c91a4] hover:text-white"
                                 }`}
@@ -2221,8 +2390,8 @@ function AppContent({
                             </button>
                           </div>
 
-                          {/* Controles Unificados: Busca Retrátil (1 Clique) + Ordenação Compacta + Densidade + Ícones */}
-                          <div className="flex items-center gap-2 flex-wrap">
+                          {/* Controles Exclusivos da Grade Principal: Busca Retrátil + Ordenação + Densidade */}
+                          <div className="flex items-center gap-2 shrink-0">
                             {/* Busca Retrátil por Ícone (6.2.C.2) */}
                             {isLibrarySearchOpen || librarySearchQuery ? (
                               <div className="relative flex-1 sm:flex-initial sm:w-52 animate-view-fade">
@@ -2391,37 +2560,6 @@ function AppContent({
                                 <Grid3x3 className="w-3.5 h-3.5" />
                               </button>
                             </div>
-
-                            {/* Botão Criar Nova Playlist (Somente-Ícone c/ Tooltip) */}
-                            <button
-                              type="button"
-                              onClick={() => setIsCreatePlaylistOpen(true)}
-                              title="Criar nova playlist no YouTube Music"
-                              aria-label="Nova playlist"
-                              className="w-8 h-8 flex items-center justify-center rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 cursor-pointer transition-all shadow-sm"
-                            >
-                              <Plus className="w-4 h-4" />
-                            </button>
-
-                            {/* Botão Atualizar Biblioteca (Somente-Ícone c/ Tooltip) */}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                loadPlaylists();
-                                loadAlbums();
-                              }}
-                              disabled={isLoadingPlaylists || isLoadingAlbums}
-                              title="Sincronizar playlists e álbuns"
-                              aria-label="Sincronizar biblioteca"
-                              className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#131622] hover:bg-[#1a1e2c] border border-[#232738] text-[#8c91a4] hover:text-white transition-all cursor-pointer disabled:opacity-50"
-                            >
-                              <RefreshCw
-                                className={`w-3.5 h-3.5 ${isLoadingPlaylists || isLoadingAlbums
-                                  ? "animate-spin text-[var(--accent)]"
-                                  : ""
-                                  }`}
-                              />
-                            </button>
                           </div>
                         </div>
 
@@ -2506,6 +2644,10 @@ function AppContent({
                       }
                     }}
                     onSearch={handleSearch}
+                    onQuickSearch={(q) => {
+                      setSearchQuery(q);
+                      handleSearch(undefined, q);
+                    }}
                     isSearching={isSearching}
                     searchResults={searchResults}
                     searchAlbums={searchAlbums}
@@ -2513,6 +2655,7 @@ function AppContent({
                     onPlayAlbumQuick={handlePlayAlbumQuick}
                     pinnedAlbumIds={pinnedPlaylistIds}
                     onTogglePinAlbum={handleTogglePinPlaylist}
+                    playlists={displayedPlaylists}
                     currentTrack={currentTrack}
                     isPlaying={isPlaying}
                     loadingTrackId={loadingTrackId}
@@ -2540,10 +2683,10 @@ function AppContent({
                 )}
               </div>
             </main>
-
-            {/* Gaveta de Reprodução */}
-            {(isNowPlayingOpen || showLyrics || isDrawerClosing) && <NowPlayingDrawer />}
           </div>
+
+          {/* Gaveta de Reprodução em largura total (cobre Sidebar + Conteúdo Central estilo YT Music) */}
+          {(isNowPlayingOpen || showLyrics || isDrawerClosing) && <NowPlayingDrawer />}
         </div>
 
         {/* Player Inferior Persistente */}

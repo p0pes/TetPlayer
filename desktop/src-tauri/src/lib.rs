@@ -19,13 +19,15 @@ use ytm::{
     remove_track_from_playlist as api_remove_track_from_playlist,
     edit_playlist_metadata as api_edit_playlist_metadata, delete_playlist as api_delete_playlist,
     reorder_playlist_track as api_reorder_playlist_track, like_track as api_like_track, unlike_track as api_unlike_track,
-    fetch_lyrics, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
+    fetch_lyrics, romanize_lyrics_lines, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
     get_radio_tracks as fetch_radio_tracks, get_stream_info as fetch_stream_info,
+    get_video_counterpart as fetch_video_counterpart,
     get_user_playlists as fetch_user_playlists, get_user_albums as fetch_user_albums,
     get_album_details as fetch_album_details, search_album_by_name as fetch_search_album_by_name,
     search_albums as fetch_search_albums,
     get_artist_details as fetch_artist_details,
     search_music, Album, AlbumDetail, ArtistDetail, LyricsData, Playlist, StreamInfo, Track,
+    VideoCounterpartInfo,
 };
 
 pub struct AppState {
@@ -461,6 +463,17 @@ async fn get_stream_info(
 }
 
 #[tauri::command]
+async fn get_video_counterpart(
+    state: State<'_, AppState>,
+    video_id: String,
+    title: Option<String>,
+    artist: Option<String>,
+) -> Result<VideoCounterpartInfo, String> {
+    let session = state.read_session();
+    fetch_video_counterpart(&session, &video_id, title.as_deref(), artist.as_deref()).await
+}
+
+#[tauri::command]
 async fn get_track_lyrics(
     state: State<'_, AppState>,
     title: String,
@@ -469,6 +482,13 @@ async fn get_track_lyrics(
 ) -> Result<LyricsData, String> {
     let session = state.read_session();
     fetch_lyrics(&session, &title, &artist, &video_id).await
+}
+
+#[tauri::command]
+async fn romanize_lyrics(lines: Vec<String>) -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || romanize_lyrics_lines(lines))
+        .await
+        .map_err(|e| format!("Erro interno ao romanizar letras: {e}"))?
 }
 
 // Stats & Cache commands (SQLite — executados fora da Main Thread via spawn_blocking)
@@ -1986,7 +2006,9 @@ pub fn run() {
             get_artist_details,
             get_radio_tracks,
             get_stream_info,
+            get_video_counterpart,
             get_track_lyrics,
+            romanize_lyrics,
             record_track_played,
             get_playback_stats,
             clear_playback_stats,

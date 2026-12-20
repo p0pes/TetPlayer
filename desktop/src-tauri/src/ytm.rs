@@ -160,6 +160,27 @@ pub struct StreamInfo {
     pub video_height: Option<u32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CounterpartSegment {
+    pub audio_start_ms: u64,
+    pub video_start_ms: u64,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VideoCounterpartInfo {
+    pub source_video_id: String,
+    pub audio_video_id: String,
+    pub music_video_id: String,
+    pub has_distinct_counterpart: bool,
+    pub source_type: String,
+    pub resolution_source: String,
+    pub audio_duration_seconds: Option<u64>,
+    pub video_duration_seconds: Option<u64>,
+    #[serde(default)]
+    pub segments: Vec<CounterpartSegment>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LyricsData {
     pub synced: Option<String>,
@@ -343,10 +364,10 @@ pub async fn get_user_playlists(session: &AuthSession) -> Result<Vec<Playlist>, 
 
     let mut playlists = Vec::new();
 
-    // 1. Sempre adiciona o item fixo de Músicas Curtidas
+    // 1. Sempre adiciona o item fixo de Músicas Curtidas (ícone <Flame /> já é renderizado na UI)
     playlists.push(Playlist {
         id: "VLLM".to_string(),
-        title: "🔥 Músicas Curtidas".to_string(),
+        title: "Músicas Curtidas".to_string(),
         subtitle: Some("Sua coleção automática do YouTube Music".to_string()),
         artwork_url: Some("https://www.gstatic.com/youtube/media/ytm/images/pbg/liked-songs-600.png".to_string()),
         track_count: None,
@@ -1020,6 +1041,655 @@ pub async fn get_radio_tracks(session: &AuthSession, video_id: &str) -> Result<V
     }
 
     Ok(tracks)
+}
+
+fn parse_length_text_seconds(text: &str) -> Option<u64> {
+    let parts: Vec<&str> = text.trim().split(':').collect();
+    match parts.as_slice() {
+        [m, s] => {
+            let mins = m.parse::<u64>().ok()?;
+            let secs = s.parse::<u64>().ok()?;
+            Some(mins.saturating_mul(60).saturating_add(secs))
+        }
+        [h, m, s] => {
+            let hrs = h.parse::<u64>().ok()?;
+            let mins = m.parse::<u64>().ok()?;
+            let secs = s.parse::<u64>().ok()?;
+            Some(
+                hrs.saturating_mul(3600)
+                    .saturating_add(mins.saturating_mul(60))
+                    .saturating_add(secs),
+            )
+        }
+        _ => None,
+    }
+}
+
+fn extract_panel_renderer_meta(renderer: &Value) -> Option<(String, String, Option<u64>, bool)> {
+    let video_id = renderer["videoId"].as_str()?.trim();
+    if video_id.is_empty() {
+        return None;
+    }
+
+    let raw_type = renderer["navigationEndpoint"]["watchEndpoint"]
+        ["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"]
+        .as_str()
+        .unwrap_or("");
+
+    let normalized_type = match raw_type {
+        "MUSIC_VIDEO_TYPE_ATV" => "ATV".to_string(),
+        "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" => "OMV".to_string(),
+        "MUSIC_VIDEO_TYPE_UGC" => "UGC".to_string(),
+        _ => {
+            // Fallback por proporção da miniatura: quadrada = ATV (capa de álbum), widescreen = OMV/vídeo
+            let is_square = renderer["thumbnail"]["thumbnails"]
+                .as_array()
+                .and_then(|arr| arr.first())
+                .map(|t| {
+                    let w = t["width"].as_u64().unwrap_or(0);
+                    let h = t["height"].as_u64().unwrap_or(0);
+                    w > 0 && h > 0 && w == h
+                })
+                .unwrap_or(false);
+            if is_square {
+                "ATV".to_string()
+            } else {
+                "UNKNOWN".to_string()
+            }
+        }
+    };
+
+    let duration_sec = renderer["lengthText"]["runs"]
+        .as_array()
+        .and_then(|runs| runs.first())
+        .and_then(|r| r["text"].as_str())
+        .or_else(|| renderer["lengthText"]["simpleText"].as_str())
+        .and_then(parse_length_text_seconds);
+
+    let is_atv = normalized_type == "ATV";
+    Some((video_id.to_string(), normalized_type, duration_sec, is_atv))
+}
+
+fn find_counterpart_wrapper_recursive<'a>(value: &'a Value, target_video_id: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(wrapper) = map.get("playlistPanelVideoWrapperRenderer") {
+                let primary_id = wrapper["primaryRenderer"]["playlistPanelVideoRenderer"]["videoId"]
+                    .as_str()
+                    .unwrap_or("");
+                let counterpart_id = wrapper["counterpart"]
+                    .as_array()
+                    .and_then(|arr| arr.first())
+                    .and_then(|c| c["counterpartRenderer"]["playlistPanelVideoRenderer"]["videoId"].as_str())
+                    .unwrap_or("");
+                if primary_id == target_video_id || counterpart_id == target_video_id {
+                    return Some(wrapper);
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = find_counterpart_wrapper_recursive(child, target_video_id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = find_counterpart_wrapper_recursive(item, target_video_id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn find_panel_video_renderer_recursive<'a>(value: &'a Value, target_video_id: &str) -> Option<&'a Value> {
+    match value {
+        Value::Object(map) => {
+            if let Some(renderer) = map.get("playlistPanelVideoRenderer") {
+                if renderer["videoId"].as_str() == Some(target_video_id) {
+                    return Some(renderer);
+                }
+            }
+            for child in map.values() {
+                if let Some(found) = find_panel_video_renderer_recursive(child, target_video_id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = find_panel_video_renderer_recursive(item, target_video_id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn parse_u64_json(val: &Value) -> Option<u64> {
+    val.as_u64()
+        .or_else(|| val.as_str().and_then(|s| s.parse::<u64>().ok()))
+}
+
+fn extract_panel_renderer_title_artist(renderer: &Value) -> (String, String) {
+    let title = renderer["title"]["runs"]
+        .as_array()
+        .and_then(|runs| runs.first())
+        .and_then(|r| r["text"].as_str())
+        .or_else(|| renderer["title"]["simpleText"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let artist = renderer["longBylineText"]["runs"]
+        .as_array()
+        .or_else(|| renderer["shortBylineText"]["runs"].as_array())
+        .and_then(|runs| runs.first())
+        .and_then(|r| r["text"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    (title, artist)
+}
+
+fn extract_segment_map(counterpart_entry: &Value, primary_is_audio: bool) -> Vec<CounterpartSegment> {
+    let mut out = Vec::new();
+    let Some(segments) = counterpart_entry["segmentMap"]["segment"].as_array() else {
+        return out;
+    };
+    for seg in segments {
+        let Some(p_start) = parse_u64_json(&seg["primaryVideoStartTimeMilliseconds"]) else {
+            continue;
+        };
+        let Some(c_start) = parse_u64_json(&seg["counterpartVideoStartTimeMilliseconds"]) else {
+            continue;
+        };
+        let duration_ms = parse_u64_json(&seg["durationMilliseconds"]).unwrap_or(0);
+        let (audio_start_ms, video_start_ms) = if primary_is_audio {
+            (p_start, c_start)
+        } else {
+            (c_start, p_start)
+        };
+        out.push(CounterpartSegment {
+            audio_start_ms,
+            video_start_ms,
+            duration_ms,
+        });
+    }
+    out
+}
+
+pub fn extract_video_counterpart_from_next_json(
+    json_val: &Value,
+    video_id: &str,
+) -> VideoCounterpartInfo {
+    if let Some(wrapper) = find_counterpart_wrapper_recursive(json_val, video_id) {
+        let primary_node = &wrapper["primaryRenderer"]["playlistPanelVideoRenderer"];
+        let counterpart_entry = wrapper["counterpart"].as_array().and_then(|arr| arr.first());
+        let counterpart_node =
+            counterpart_entry.map(|c| &c["counterpartRenderer"]["playlistPanelVideoRenderer"]);
+
+        if let Some((p_id, p_type, p_dur, p_is_atv)) = extract_panel_renderer_meta(primary_node) {
+            if let Some((c_id, c_type, c_dur, c_is_atv)) =
+                counterpart_node.and_then(extract_panel_renderer_meta)
+            {
+                let source_type = if p_id == video_id { p_type.clone() } else { c_type.clone() };
+                if p_id != c_id {
+                    let primary_is_audio = if p_is_atv && !c_is_atv {
+                        true
+                    } else if !p_is_atv && c_is_atv {
+                        false
+                    } else {
+                        p_id == video_id
+                    };
+
+                    let (audio_id, audio_dur, video_mv_id, video_dur) = if primary_is_audio {
+                        (p_id, p_dur, c_id, c_dur)
+                    } else {
+                        (c_id, c_dur, p_id, p_dur)
+                    };
+
+                    let segments = counterpart_entry
+                        .map(|entry| extract_segment_map(entry, primary_is_audio))
+                        .unwrap_or_default();
+
+                    return VideoCounterpartInfo {
+                        source_video_id: video_id.to_string(),
+                        audio_video_id: audio_id,
+                        music_video_id: video_mv_id,
+                        has_distinct_counterpart: true,
+                        source_type,
+                        resolution_source: "counterpart".to_string(),
+                        audio_duration_seconds: audio_dur,
+                        video_duration_seconds: video_dur,
+                        segments,
+                    };
+                }
+            }
+        }
+    }
+
+    let single_meta = find_panel_video_renderer_recursive(json_val, video_id)
+        .and_then(extract_panel_renderer_meta);
+    let (source_type, dur) = match single_meta {
+        Some((_, st, d, _)) => (st, d),
+        None => ("UNKNOWN".to_string(), None),
+    };
+
+    VideoCounterpartInfo {
+        source_video_id: video_id.to_string(),
+        audio_video_id: video_id.to_string(),
+        music_video_id: video_id.to_string(),
+        has_distinct_counterpart: false,
+        source_type,
+        resolution_source: "self".to_string(),
+        audio_duration_seconds: dur,
+        video_duration_seconds: dur,
+        segments: Vec::new(),
+    }
+}
+
+fn normalize_match_text(input: &str) -> String {
+    input
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_title_noise(input: &str) -> String {
+    // Remove sufixos comuns em parênteses/colchetes de faixas de álbum (ex: "(Remastered 2022)", "[Official Audio]")
+    let mut cleaned = String::with_capacity(input.len());
+    let mut depth_paren = 0usize;
+    let mut depth_bracket = 0usize;
+    for ch in input.chars() {
+        match ch {
+            '(' | '（' => depth_paren += 1,
+            ')' | '）' => depth_paren = depth_paren.saturating_sub(1),
+            '[' | '【' => depth_bracket += 1,
+            ']' | '】' => depth_bracket = depth_bracket.saturating_sub(1),
+            _ if depth_paren == 0 && depth_bracket == 0 => cleaned.push(ch),
+            _ => {}
+        }
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        input.trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn collect_search_video_candidates<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(item) = map.get("musicResponsiveListItemRenderer") {
+                out.push(item);
+                return;
+            }
+            for child in map.values() {
+                collect_search_video_candidates(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_search_video_candidates(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Busca estrita na aba Vídeos do YouTube Music quando o usuário está em uma faixa de álbum (ATV)
+/// sem `counterpart` retornado pelo `next` (ex: contas gratuitas ou faixas independentes/Vocaloid).
+async fn search_official_video_for_atv(
+    session: &AuthSession,
+    source_video_id: &str,
+    title: &str,
+    artist: &str,
+    audio_duration_seconds: Option<u64>,
+) -> Option<(String, Option<u64>)> {
+    let base_title = strip_title_noise(title);
+    let norm_title = normalize_match_text(&base_title);
+    let norm_artist = normalize_match_text(artist);
+    if norm_title.is_empty() {
+        return None;
+    }
+
+    let query = if norm_artist.is_empty() {
+        base_title.clone()
+    } else {
+        format!("{} {}", base_title, artist.trim())
+    };
+
+    let client = &HTTP_CLIENT;
+    let url = "https://music.youtube.com/youtubei/v1/search?prettyPrint=false";
+    let headers = build_headers(session, "WEB_REMIX");
+
+    // Filtro oficial "Vídeos" do YouTube Music
+    let payload = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20250101.01.00",
+                "hl": "pt",
+                "gl": "BR"
+            }
+        },
+        "query": query,
+        "params": "EgWKAQIQAWoKEAkQBRAKEAMQBA%3D%3D"
+    });
+
+    let resp = client.post(url).headers(headers).json(&payload).send().await.ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let json_val = resp.json::<Value>().await.ok()?;
+
+    let mut items = Vec::new();
+    collect_search_video_candidates(&json_val, &mut items);
+
+    let title_tokens: Vec<&str> = norm_title
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    let artist_tokens: Vec<&str> = norm_artist
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+
+    let disallowed_keywords = [
+        "live",
+        "ao vivo",
+        "cover",
+        "karaoke",
+        "instrumental",
+        "slowed",
+        "reverb",
+        "nightcore",
+        "sped up",
+        "reaction",
+        "tutorial",
+        "piano",
+        "acoustic",
+        "remix",
+        "mashup",
+        "teaser",
+        "trailer",
+        "preview",
+        "shorts",
+        "behind the scenes",
+        "making of",
+        "concert",
+        "tour",
+    ];
+
+    let full_source_norm = normalize_match_text(title);
+    let mut best_match: Option<(i32, String, Option<u64>)> = None;
+
+    for (rank_idx, item) in items.into_iter().take(10).enumerate() {
+        let cand_vid = item["playlistItemData"]["videoId"]
+            .as_str()
+            .or_else(|| {
+                item["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+                    ["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"]
+                    ["videoId"]
+                    .as_str()
+            })
+            .unwrap_or("")
+            .trim();
+
+        if cand_vid.is_empty() || cand_vid == source_video_id {
+            continue;
+        }
+
+        let music_type = item["overlay"]["musicItemThumbnailOverlayRenderer"]["content"]
+            ["musicPlayButtonRenderer"]["playNavigationEndpoint"]["watchEndpoint"]
+            ["watchEndpointMusicSupportedConfigs"]["watchEndpointMusicConfig"]["musicVideoType"]
+            .as_str()
+            .unwrap_or("");
+        if music_type == "MUSIC_VIDEO_TYPE_ATV" {
+            continue;
+        }
+
+        let cols = match item["flexColumns"].as_array() {
+            Some(c) => c,
+            None => continue,
+        };
+
+        let cand_title = cols
+            .first()
+            .and_then(|c| c["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array())
+            .map(|runs| {
+                runs.iter()
+                    .filter_map(|r| r["text"].as_str())
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default();
+
+        let second_col_runs = cols
+            .get(1)
+            .and_then(|c| c["musicResponsiveListItemFlexColumnRenderer"]["text"]["runs"].as_array());
+
+        let mut cand_artist_parts = Vec::new();
+        let mut cand_duration: Option<u64> = None;
+        if let Some(runs) = second_col_runs {
+            for r in runs {
+                if let Some(t) = r["text"].as_str() {
+                    if let Some(secs) = parse_length_text_seconds(t) {
+                        cand_duration = Some(secs);
+                    } else if t.trim() != "•" && !t.contains("visualiza") && !t.contains("views") {
+                        cand_artist_parts.push(t.trim());
+                    }
+                }
+            }
+        }
+        let cand_artist = cand_artist_parts.join(" ");
+
+        let cand_title_norm = normalize_match_text(&cand_title);
+        let cand_artist_norm = normalize_match_text(&cand_artist);
+        if cand_title_norm.is_empty() {
+            continue;
+        }
+
+        // Rejeita palavras-chave indesejadas (cover, live, remix, slowed...) a menos que a faixa original as contenha
+        let has_disallowed = disallowed_keywords
+            .iter()
+            .any(|kw| cand_title_norm.contains(kw) && !full_source_norm.contains(kw));
+        if has_disallowed {
+            continue;
+        }
+
+        // Valida duração compatível (evita teasers curtos e loops longos; tolera intros de até +75s)
+        if let (Some(a_dur), Some(v_dur)) = (audio_duration_seconds, cand_duration) {
+            if v_dur + 18 < a_dur || v_dur > a_dur + 80 {
+                continue;
+            }
+        }
+
+        let mut score: i32 = (10 - rank_idx as i32).max(0);
+
+        // Pontuação por correspondência de título
+        if cand_title_norm == norm_title || cand_title_norm.contains(&norm_title) {
+            score += 55;
+        } else if !title_tokens.is_empty() {
+            let matched = title_tokens
+                .iter()
+                .filter(|t| cand_title_norm.contains(**t))
+                .count();
+            let ratio = (matched as f64) / (title_tokens.len() as f64);
+            if ratio < 0.65 {
+                continue;
+            }
+            score += (ratio * 45.0) as i32;
+        }
+
+        // Pontuação por correspondência de artista (no campo artista ou no próprio título do vídeo)
+        if !norm_artist.is_empty() {
+            if cand_artist_norm.contains(&norm_artist) || norm_artist.contains(&cand_artist_norm) && !cand_artist_norm.is_empty() {
+                score += 35;
+            } else if cand_title_norm.contains(&norm_artist) {
+                score += 25;
+            } else if !artist_tokens.is_empty() {
+                let matched = artist_tokens
+                    .iter()
+                    .filter(|t| cand_artist_norm.contains(**t) || cand_title_norm.contains(**t))
+                    .count();
+                if matched == 0 {
+                    continue;
+                }
+                score += ((matched as f64 / artist_tokens.len() as f64) * 28.0) as i32;
+            }
+        }
+
+        // Bônus para OMV oficial / termos de clipe oficial / duração muito próxima
+        if music_type == "MUSIC_VIDEO_TYPE_OMV" || music_type == "MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC" {
+            score += 20;
+        }
+        if cand_title_norm.contains("official music video")
+            || cand_title_norm.contains("official video")
+            || cand_title_norm.contains("videoclipe oficial")
+            || cand_title_norm.contains(" mv")
+            || cand_title_norm.ends_with("mv")
+        {
+            score += 15;
+        }
+        if cand_title_norm.contains("lyric") || cand_title_norm.contains("audio") {
+            score -= 18;
+        }
+        if let (Some(a_dur), Some(v_dur)) = (audio_duration_seconds, cand_duration) {
+            let diff = a_dur.abs_diff(v_dur);
+            if diff <= 5 {
+                score += 15;
+            } else if diff <= 20 {
+                score += 8;
+            }
+        }
+
+        if score >= 65 {
+            let replace = match &best_match {
+                Some((best_score, _, _)) => score > *best_score,
+                None => true,
+            };
+            if replace {
+                best_match = Some((score, cand_vid.to_string(), cand_duration));
+            }
+        }
+    }
+
+    best_match.map(|(_, vid, dur)| (vid, dur))
+}
+
+/// Resolve a contraparte oficial Música (ATV) ↔ Videoclipe (OMV) em 2 camadas:
+/// 1) Endpoint InnerTube `next` (`playlistPanelVideoWrapperRenderer` + `segmentMap` oficial do YouTube Music)
+/// 2) Busca estrita na aba Vídeos do YTM quando a faixa é um ATV (capa estática) sem `counterpart` na resposta do `next`
+pub async fn get_video_counterpart(
+    session: &AuthSession,
+    video_id: &str,
+    title_hint: Option<&str>,
+    artist_hint: Option<&str>,
+) -> Result<VideoCounterpartInfo, String> {
+    let client = &HTTP_CLIENT;
+    let url = "https://music.youtube.com/youtubei/v1/next?prettyPrint=false";
+    let headers = build_headers(session, "WEB_REMIX");
+
+    let payload = json!({
+        "context": {
+            "client": {
+                "clientName": "WEB_REMIX",
+                "clientVersion": "1.20250101.01.00",
+                "hl": "pt",
+                "gl": "BR"
+            }
+        },
+        "videoId": video_id,
+        "playlistId": format!("RDAMVM{}", video_id),
+        "isAudioOnly": true,
+        "enablePersistentPlaylistPanel": true,
+        "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"
+    });
+
+    let resp = client
+        .post(url)
+        .headers(headers)
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| format!("Falha ao consultar contraparte de vídeo no YTM: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Ok(VideoCounterpartInfo {
+            source_video_id: video_id.to_string(),
+            audio_video_id: video_id.to_string(),
+            music_video_id: video_id.to_string(),
+            has_distinct_counterpart: false,
+            source_type: "UNKNOWN".to_string(),
+            resolution_source: "self".to_string(),
+            audio_duration_seconds: None,
+            video_duration_seconds: None,
+            segments: Vec::new(),
+        });
+    }
+
+    let json_val = resp
+        .json::<Value>()
+        .await
+        .map_err(|e| format!("Falha ao decodificar JSON de contraparte YTM: {}", e))?;
+
+    let mut info = extract_video_counterpart_from_next_json(&json_val, video_id);
+
+    // Camada 2: Se a faixa é confirmadamente uma música de álbum (ATV — vídeo com capa estática)
+    // e o `next` não entregou `counterpart` (ex: conta sem Premium ou faixa Vocaloid/indie),
+    // consulta a aba Vídeos do YTM com validação estrita de título, artista e duração.
+    if !info.has_distinct_counterpart && info.source_type == "ATV" {
+        let (fallback_title, fallback_artist) =
+            find_panel_video_renderer_recursive(&json_val, video_id)
+                .map(extract_panel_renderer_title_artist)
+                .unwrap_or_default();
+
+        let effective_title = title_hint
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback_title.as_str());
+        let effective_artist = artist_hint
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fallback_artist.as_str());
+
+        if let Some((mv_id, mv_dur)) = search_official_video_for_atv(
+            session,
+            video_id,
+            effective_title,
+            effective_artist,
+            info.audio_duration_seconds,
+        )
+        .await
+        {
+            info.music_video_id = mv_id;
+            info.has_distinct_counterpart = info.music_video_id != info.audio_video_id;
+            info.resolution_source = "search".to_string();
+            info.video_duration_seconds = mv_dur.or(info.video_duration_seconds);
+        }
+    }
+
+    Ok(info)
 }
 
 pub fn upgrade_artwork_url(url: &str) -> String {
@@ -3719,6 +4389,387 @@ pub async fn unlike_track(session: &AuthSession, video_id: &str) -> Result<(), S
     }
 }
 
+/// Verifica se o texto contém caracteres CJK (Kanji/Hanzi), Hiragana, Katakana ou Hangul.
+pub fn contains_cjk_or_kana(text: &str) -> bool {
+    text.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x309F // Hiragana
+            | 0x30A0..=0x30FF // Katakana
+            | 0x3400..=0x4DBF // CJK Extension A
+            | 0x4E00..=0x9FFF // CJK Unified Ideographs
+            | 0xAC00..=0xD7AF // Hangul Syllables
+            | 0x1100..=0x11FF // Hangul Jamo
+        )
+    })
+}
+
+fn katakana_to_hiragana_char(c: char) -> char {
+    let code = c as u32;
+    if (0x30A1..=0x30F6).contains(&code) {
+        char::from_u32(code - 0x60).unwrap_or(c)
+    } else {
+        c
+    }
+}
+
+fn map_kana_digraph(a: char, b: char) -> Option<&'static str> {
+    match (a, b) {
+        ('き', 'ゃ') => Some("kya"), ('き', 'ゅ') => Some("kyu"), ('き', 'ょ') => Some("kyo"),
+        ('ぎ', 'ゃ') => Some("gya"), ('ぎ', 'ゅ') => Some("gyu"), ('ぎ', 'ょ') => Some("gyo"),
+        ('し', 'ゃ') => Some("sha"), ('し', 'ゅ') => Some("shu"), ('し', 'ょ') => Some("sho"), ('し', 'ぇ') => Some("she"),
+        ('じ', 'ゃ') => Some("ja"),  ('じ', 'ゅ') => Some("ju"),  ('じ', 'ょ') => Some("jo"),  ('じ', 'ぇ') => Some("je"),
+        ('ち', 'ゃ') => Some("cha"), ('ち', 'ゅ') => Some("chu"), ('ち', 'ょ') => Some("cho"), ('ち', 'ぇ') => Some("che"),
+        ('ぢ', 'ゃ') => Some("ja"),  ('ぢ', 'ゅ') => Some("ju"),  ('ぢ', 'ょ') => Some("jo"),
+        ('に', 'ゃ') => Some("nya"), ('に', 'ゅ') => Some("nyu"), ('に', 'ょ') => Some("nyo"),
+        ('ひ', 'ゃ') => Some("hya"), ('ひ', 'ゅ') => Some("hyu"), ('ひ', 'ょ') => Some("hyo"),
+        ('び', 'ゃ') => Some("bya"), ('び', 'ゅ') => Some("byu"), ('び', 'ょ') => Some("byo"),
+        ('ぴ', 'ゃ') => Some("pya"), ('ぴ', 'ゅ') => Some("pyu"), ('ぴ', 'ょ') => Some("pyo"),
+        ('み', 'ゃ') => Some("mya"), ('み', 'ゅ') => Some("myu"), ('み', 'ょ') => Some("myo"),
+        ('り', 'ゃ') => Some("rya"), ('り', 'ゅ') => Some("ryu"), ('り', 'ょ') => Some("ryo"),
+        // Combinações comuns em empréstimos Katakana (Vocaloid / J-Pop)
+        ('ふ', 'ぁ') => Some("fa"),  ('ふ', 'ぃ') => Some("fi"),  ('ふ', 'ぇ') => Some("fe"),  ('ふ', 'ぉ') => Some("fo"),
+        ('て', 'ぃ') => Some("ti"),  ('で', 'ぃ') => Some("di"),  ('と', 'ぅ') => Some("tu"),  ('ど', 'ぅ') => Some("du"),
+        ('う', 'ぃ') => Some("wi"),  ('う', 'ぇ') => Some("we"),  ('う', 'ぉ') => Some("wo"),
+        ('ゔ', 'ぁ') => Some("va"),  ('ゔ', 'ぃ') => Some("vi"),  ('ゔ', 'ぇ') => Some("ve"),  ('ゔ', 'ぉ') => Some("vo"),
+        ('つ', 'ぁ') => Some("tsa"), ('つ', 'ぃ') => Some("tsi"), ('つ', 'ぇ') => Some("tse"), ('つ', 'ぉ') => Some("tso"),
+        _ => None,
+    }
+}
+
+fn map_kana_single(c: char) -> Option<&'static str> {
+    match c {
+        'あ' => Some("a"),  'い' => Some("i"),  'う' => Some("u"),  'え' => Some("e"),  'お' => Some("o"),
+        'ぁ' => Some("a"),  'ぃ' => Some("i"),  'ぅ' => Some("u"),  'ぇ' => Some("e"),  'ぉ' => Some("o"),
+        'か' => Some("ka"), 'き' => Some("ki"), 'く' => Some("ku"), 'け' => Some("ke"), 'こ' => Some("ko"),
+        'が' => Some("ga"), 'ぎ' => Some("gi"), 'ぐ' => Some("gu"), 'げ' => Some("ge"), 'ご' => Some("go"),
+        'さ' => Some("sa"), 'し' => Some("shi"),'す' => Some("su"), 'せ' => Some("se"), 'そ' => Some("so"),
+        'ざ' => Some("za"), 'じ' => Some("ji"), 'ず' => Some("zu"), 'ぜ' => Some("ze"), 'ぞ' => Some("zo"),
+        'た' => Some("ta"), 'ち' => Some("chi"),'つ' => Some("tsu"),'て' => Some("te"), 'と' => Some("to"),
+        'だ' => Some("da"), 'ぢ' => Some("ji"), 'づ' => Some("zu"), 'で' => Some("de"), 'ど' => Some("do"),
+        'な' => Some("na"), 'に' => Some("ni"), 'ぬ' => Some("nu"), 'ね' => Some("ne"), 'の' => Some("no"),
+        'は' => Some("ha"), 'ひ' => Some("hi"), 'ふ' => Some("fu"), 'へ' => Some("he"), 'ほ' => Some("ho"),
+        'ば' => Some("ba"), 'び' => Some("bi"), 'ぶ' => Some("bu"), 'べ' => Some("be"), 'ぼ' => Some("bo"),
+        'ぱ' => Some("pa"), 'ぴ' => Some("pi"), 'ぷ' => Some("pu"), 'ぺ' => Some("pe"), 'ぽ' => Some("po"),
+        'ま' => Some("ma"), 'み' => Some("mi"), 'む' => Some("mu"), 'め' => Some("me"), 'も' => Some("mo"),
+        'や' => Some("ya"), 'ゆ' => Some("yu"), 'よ' => Some("yo"),
+        'ゃ' => Some("ya"), 'ゅ' => Some("yu"), 'ょ' => Some("yo"),
+        'ら' => Some("ra"), 'り' => Some("ri"), 'る' => Some("ru"), 'れ' => Some("re"), 'ろ' => Some("ro"),
+        'わ' => Some("wa"), 'ゐ' => Some("wi"), 'ゑ' => Some("we"), 'を' => Some("wo"),
+        'ゔ' => Some("vu"),
+        'ん' => Some("n"),
+        _ => None,
+    }
+}
+
+/// Conversor puro em Rust (Hepburn Modificado) para Hiragana e Katakana — usado como fallback 100% offline.
+pub fn kana_to_romaji(input: &str) -> String {
+    let chars: Vec<char> = input.chars().map(katakana_to_hiragana_char).collect();
+    let mut out = String::with_capacity(input.len() * 2);
+    let mut i = 0;
+
+    while i < chars.len() {
+        let c = chars[i];
+
+        // Sokuon (っ): dobra a consoante da próxima sílaba (ou 't' antes de 'ch')
+        if c == 'っ' {
+            if let Some(next_romaji) = if i + 2 < chars.len() {
+                map_kana_digraph(chars[i + 1], chars[i + 2]).or_else(|| map_kana_single(chars[i + 1]))
+            } else if i + 1 < chars.len() {
+                map_kana_single(chars[i + 1])
+            } else {
+                None
+            } {
+                if next_romaji.starts_with("ch") {
+                    out.push('t');
+                } else if let Some(first) = next_romaji.chars().next() {
+                    if first.is_ascii_alphabetic() && !"aeiou".contains(first) {
+                        out.push(first);
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        // Chōonpu (ー): prolonga a vogal anterior
+        if c == 'ー' {
+            if let Some(last) = out.chars().last() {
+                if "aeiou".contains(last) {
+                    out.push(last);
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        // Dígrafos (yōon)
+        if i + 1 < chars.len() {
+            if let Some(digraph) = map_kana_digraph(c, chars[i + 1]) {
+                out.push_str(digraph);
+                i += 2;
+                continue;
+            }
+        }
+
+        // 'ん' seguido de vogal ou 'y' recebe apóstrofo Hepburn (ex: しんあい -> shin'ai)
+        if c == 'ん' {
+            out.push('n');
+            if i + 1 < chars.len() {
+                let next_str = if i + 2 < chars.len() {
+                    map_kana_digraph(chars[i + 1], chars[i + 2]).or_else(|| map_kana_single(chars[i + 1]))
+                } else {
+                    map_kana_single(chars[i + 1])
+                };
+                if let Some(ns) = next_str {
+                    if let Some(first) = ns.chars().next() {
+                        if "aeiouy".contains(first) {
+                            out.push('\'');
+                        }
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+
+        if let Some(syllable) = map_kana_single(c) {
+            out.push_str(syllable);
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+
+    out
+}
+
+/// Converte sílabas Hangul coreanas (\u{AC00}..=\u{D7AF}) para Romanização Revisada do Coreano (offline).
+pub fn hangul_char_to_romaji(c: char) -> Option<String> {
+    let code = c as u32;
+    if !(0xAC00..=0xD7A3).contains(&code) {
+        return None;
+    }
+    const INITIALS: [&str; 19] = [
+        "g", "kk", "n", "d", "tt", "r", "m", "b", "pp", "s", "ss", "", "j", "jj", "ch", "k", "t",
+        "p", "h",
+    ];
+    const MEDIALS: [&str; 21] = [
+        "a", "ae", "ya", "yae", "eo", "e", "yeo", "ye", "o", "wa", "wae", "oe", "yo", "u", "wo",
+        "we", "wi", "yu", "eu", "ui", "i",
+    ];
+    const FINALS: [&str; 28] = [
+        "", "k", "k", "k", "n", "n", "n", "t", "l", "l", "l", "l", "l", "l", "l", "l", "m", "p",
+        "p", "t", "t", "ng", "t", "t", "k", "t", "p", "t",
+    ];
+
+    let idx = (code - 0xAC00) as usize;
+    let initial = idx / (21 * 28);
+    let medial = (idx % (21 * 28)) / 28;
+    let final_c = idx % 28;
+    Some(format!("{}{}{}", INITIALS[initial], MEDIALS[medial], FINALS[final_c]))
+}
+
+static JP_SEGMENTER: std::sync::OnceLock<Option<lindera::segmenter::Segmenter>> =
+    std::sync::OnceLock::new();
+
+fn get_jp_segmenter() -> Option<&'static lindera::segmenter::Segmenter> {
+    JP_SEGMENTER
+        .get_or_init(|| {
+            let dict = lindera::dictionary::load_dictionary("embedded://ipadic").ok()?;
+            Some(lindera::segmenter::Segmenter::new(
+                lindera::mode::Mode::Normal,
+                dict,
+                None,
+            ))
+        })
+        .as_ref()
+}
+
+fn is_hangul_char(c: char) -> bool {
+    matches!(c as u32, 0xAC00..=0xD7A3)
+}
+
+fn normalize_cjk_punctuation(c: char) -> char {
+    match c {
+        '　' => ' ',
+        '、' => ',',
+        '。' => '.',
+        '！' => '!',
+        '？' => '?',
+        '（' => '(',
+        '）' => ')',
+        '「' | '」' | '『' | '』' => '"',
+        '〜' | '～' => '~',
+        _ => c,
+    }
+}
+
+fn normalize_punctuation_str(s: &str) -> String {
+    s.chars().map(normalize_cjk_punctuation).collect()
+}
+
+/// Romaniza uma linha japonesa/coreana 100% offline em Rust usando análise morfológica Viterbi
+/// (`lindera` + dicionário IPADIC embutido) + Hepburn Modificado + Romanização Revisada do Coreano.
+pub fn romanize_single_line_offline(line: &str) -> String {
+    let trimmed = line.trim();
+    if trimmed.is_empty() || !contains_cjk_or_kana(trimmed) {
+        return String::new();
+    }
+
+    // Se a linha contém apenas Coreano Hangul (sem Japonês), converte sílaba a sílaba mantendo espaços originais
+    let has_hangul = trimmed.chars().any(is_hangul_char);
+    let has_jp = trimmed.chars().any(|c| {
+        matches!(
+            c as u32,
+            0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF
+        )
+    });
+
+    if has_hangul && !has_jp {
+        let mut out = String::with_capacity(trimmed.len() * 2);
+        for ch in trimmed.chars() {
+            if let Some(syl) = hangul_char_to_romaji(ch) {
+                out.push_str(&syl);
+            } else {
+                out.push(normalize_cjk_punctuation(ch));
+            }
+        }
+        let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
+        return if cleaned == trimmed { String::new() } else { cleaned };
+    }
+
+    let Some(segmenter) = get_jp_segmenter() else {
+        let fallback = kana_to_romaji(trimmed);
+        return if fallback == trimmed { String::new() } else { fallback };
+    };
+
+    let Ok(mut tokens) = segmenter.segment(std::borrow::Cow::Borrowed(trimmed)) else {
+        let fallback = kana_to_romaji(trimmed);
+        return if fallback == trimmed { String::new() } else { fallback };
+    };
+
+    let mut out = String::with_capacity(trimmed.len() * 2);
+    let mut prev_pos = String::new();
+    let mut prev_was_word = false;
+
+    for token in tokens.iter_mut() {
+        let surface = token.surface.as_ref().to_string();
+        let details: Vec<String> = token
+            .details()
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect();
+
+        let pos = details.first().map(|s| s.as_str()).unwrap_or("");
+        let pos_sub1 = details.get(1).map(|s| s.as_str()).unwrap_or("");
+        let reading = details.get(7).map(|s| s.as_str()).unwrap_or("*");
+        let pronunciation = details.get(8).map(|s| s.as_str()).unwrap_or("*");
+
+        // Pontuação / espaços / símbolos
+        if pos == "記号" || surface.chars().all(|c| c.is_whitespace()) {
+            let norm = normalize_punctuation_str(&surface);
+            let norm_trim = norm.trim();
+            if norm_trim.is_empty() {
+                if !out.ends_with(' ') && !out.is_empty() {
+                    out.push(' ');
+                }
+                prev_was_word = false;
+            } else if norm_trim.chars().all(|c| matches!(c, ',' | '.' | '!' | '?' | ')' | ';' | ':' | '~')) {
+                out.push_str(norm_trim);
+                prev_was_word = true;
+            } else if norm_trim.chars().all(|c| matches!(c, '(' | '"' | '\'')) {
+                if prev_was_word && !out.ends_with(' ') && !out.ends_with('(') {
+                    out.push(' ');
+                }
+                out.push_str(norm_trim);
+                prev_was_word = false;
+            } else {
+                if prev_was_word && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+                out.push_str(norm_trim);
+                prev_was_word = false;
+            }
+            prev_pos = pos.to_string();
+            continue;
+        }
+
+        // Converte o token para leitura em Romaji:
+        // - Para partículas (助詞: は->wa, へ->e, を->o) e interjeições (感動詞: こんにちは->konnichiwa),
+        //   usa `pronunciation` (details[8])!
+        // - Para substantivos/verbos/adjetivos, usa `reading` (details[7]) -> kana_to_romaji!
+        let token_romaji = if !contains_cjk_or_kana(&surface) {
+            normalize_punctuation_str(&surface)
+        } else if surface.chars().any(is_hangul_char) {
+            surface
+                .chars()
+                .map(|c| hangul_char_to_romaji(c).unwrap_or_else(|| c.to_string()))
+                .collect::<String>()
+        } else if (pos == "助詞" || pos == "感動詞")
+            && pronunciation != "*"
+            && !pronunciation.is_empty()
+        {
+            kana_to_romaji(pronunciation)
+        } else if reading != "*" && !reading.is_empty() {
+            kana_to_romaji(reading)
+        } else {
+            kana_to_romaji(&surface)
+        };
+
+        if token_romaji.is_empty() {
+            continue;
+        }
+
+        // Regras de espaçamento natural para karaokê em japonês:
+        // - Auxiliares verbais (助動詞: たい, ない, ます, た, れ), sufixos (接尾) e verbos/adjetivos dependentes (非自立)
+        //   grudam na palavra anterior (ex: 言わ + れ + たい -> iwaretai, でき + ない -> dekinai).
+        // - Demais palavras e partículas ganham espaço limpo (ex: tsuki ga kirei ne to iwaretai!).
+        let attach_to_previous = prev_was_word
+            && (pos == "助動詞"
+                || pos_sub1 == "接尾"
+                || pos_sub1 == "非自立"
+                || (pos == "動詞" && pos_sub1 == "接尾")
+                || (prev_pos == "接頭詞"));
+
+        if prev_was_word
+            && !attach_to_previous
+            && !out.ends_with(' ')
+            && !out.ends_with('(')
+            && !out.ends_with('"')
+            && !out.ends_with('-')
+        {
+            out.push(' ');
+        }
+
+        out.push_str(&token_romaji);
+        prev_was_word = true;
+        prev_pos = pos.to_string();
+    }
+
+    let cleaned = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if cleaned == trimmed {
+        String::new()
+    } else {
+        cleaned
+    }
+}
+
+/// Romaniza linhas de letras contendo Kanji/Hiragana/Katakana/Hangul para Romaji 100% offline em Rust (Item 3.2).
+/// Zero requisições de rede, zero rate limit, inicialização preguiçosa via OnceLock e resposta em ~1ms.
+pub fn romanize_lyrics_lines(lines: Vec<String>) -> Result<Vec<String>, String> {
+    if lines.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let result = lines
+        .into_iter()
+        .map(|line| romanize_single_line_offline(&line))
+        .collect();
+
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3986,6 +5037,128 @@ mod tests {
         assert_eq!(muxed_info.video_height, Some(360));
     }
 
+    #[test]
+    fn test_extract_video_counterpart_atv_and_omv() {
+        let next_atv = serde_json::json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [{
+                                "tabRenderer": {
+                                    "content": {
+                                        "musicQueueRenderer": {
+                                            "content": {
+                                                "playlistPanelRenderer": {
+                                                    "contents": [{
+                                                        "playlistPanelVideoWrapperRenderer": {
+                                                            "primaryRenderer": {
+                                                                "playlistPanelVideoRenderer": {
+                                                                    "videoId": "atv_song_01",
+                                                                    "lengthText": { "runs": [{ "text": "3:32" }] },
+                                                                    "navigationEndpoint": {
+                                                                        "watchEndpoint": {
+                                                                            "watchEndpointMusicSupportedConfigs": {
+                                                                                "watchEndpointMusicConfig": {
+                                                                                    "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
+                                                            "counterpart": [{
+                                                                "counterpartRenderer": {
+                                                                    "playlistPanelVideoRenderer": {
+                                                                        "videoId": "omv_clip_99",
+                                                                        "lengthText": { "runs": [{ "text": "3:58" }] },
+                                                                        "navigationEndpoint": {
+                                                                            "watchEndpoint": {
+                                                                                "watchEndpointMusicSupportedConfigs": {
+                                                                                    "watchEndpointMusicConfig": {
+                                                                                        "musicVideoType": "MUSIC_VIDEO_TYPE_OMV"
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }]
+                                                        }
+                                                    }]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }]
+                        }
+                    }
+                }
+            }
+        });
+
+        let info_from_atv = extract_video_counterpart_from_next_json(&next_atv, "atv_song_01");
+        assert!(info_from_atv.has_distinct_counterpart);
+        assert_eq!(info_from_atv.audio_video_id, "atv_song_01");
+        assert_eq!(info_from_atv.music_video_id, "omv_clip_99");
+        assert_eq!(info_from_atv.source_type, "ATV");
+        assert_eq!(info_from_atv.audio_duration_seconds, Some(212));
+        assert_eq!(info_from_atv.video_duration_seconds, Some(238));
+
+        let info_from_omv = extract_video_counterpart_from_next_json(&next_atv, "omv_clip_99");
+        assert!(info_from_omv.has_distinct_counterpart);
+        assert_eq!(info_from_omv.audio_video_id, "atv_song_01");
+        assert_eq!(info_from_omv.music_video_id, "omv_clip_99");
+        assert_eq!(info_from_omv.source_type, "OMV");
+
+        let next_no_counterpart = serde_json::json!({
+            "contents": [{
+                "playlistPanelVideoRenderer": {
+                    "videoId": "solo_vid_77",
+                    "lengthText": { "runs": [{ "text": "4:05" }] },
+                    "navigationEndpoint": {
+                        "watchEndpoint": {
+                            "watchEndpointMusicSupportedConfigs": {
+                                "watchEndpointMusicConfig": {
+                                    "musicVideoType": "MUSIC_VIDEO_TYPE_UGC"
+                                }
+                            }
+                        }
+                    }
+                }
+            }]
+        });
+
+        let solo_info = extract_video_counterpart_from_next_json(&next_no_counterpart, "solo_vid_77");
+        assert!(!solo_info.has_distinct_counterpart);
+        assert_eq!(solo_info.audio_video_id, "solo_vid_77");
+        assert_eq!(solo_info.music_video_id, "solo_vid_77");
+        assert_eq!(solo_info.source_type, "UGC");
+        assert_eq!(solo_info.video_duration_seconds, Some(245));
+    }
+
+    #[tokio::test]
+    async fn test_get_video_counterpart_real() {
+        if std::env::var("CI").is_ok() {
+            return;
+        }
+        let session = AuthSession::default();
+        // "Never Gonna Give You Up" (ATV: lYBUbBu4W08 -> OMV: dQw4w9WgXcQ)
+        let atv_info = get_video_counterpart(&session, "lYBUbBu4W08", None, None)
+            .await
+            .unwrap();
+        assert_eq!(atv_info.source_type, "ATV");
+        assert!(atv_info.has_distinct_counterpart);
+        assert_eq!(atv_info.audio_video_id, "lYBUbBu4W08");
+        assert_ne!(atv_info.music_video_id, "lYBUbBu4W08");
+
+        let omv_info = get_video_counterpart(&session, "dQw4w9WgXcQ", None, None)
+            .await
+            .unwrap();
+        assert_eq!(omv_info.music_video_id, "dQw4w9WgXcQ");
+    }
+
     #[tokio::test]
     async fn test_get_stream_info_real() {
         // IPs de data centers de CI (GitHub Actions/Azure) sofrem bloqueio anti-bot no YouTube
@@ -4020,5 +5193,64 @@ mod tests {
                 .unwrap();
             assert!(v_resp.status().is_success() || v_resp.status() == reqwest::StatusCode::PARTIAL_CONTENT);
         }
+    }
+
+    #[test]
+    fn test_kana_to_romaji_hepburn_rules() {
+        assert!(contains_cjk_or_kana("月が綺麗ねと言われたい！"));
+        assert!(!contains_cjk_or_kana("Never Gonna Give You Up"));
+        assert_eq!(kana_to_romaji("はつねみく"), "hatsunemiku");
+        assert_eq!(kana_to_romaji("ハツネミク"), "hatsunemiku");
+        assert_eq!(kana_to_romaji("きゃしゃちゃ"), "kyashacha");
+        assert_eq!(kana_to_romaji("まってマッチ"), "mattematchi");
+        assert_eq!(kana_to_romaji("ミクー"), "mikuu");
+        assert_eq!(kana_to_romaji("しんあい"), "shin'ai");
+    }
+
+    #[test]
+    fn test_romanize_lyrics_lines_offline_kanji_and_hangul() {
+        let res = romanize_lyrics_lines(vec![
+            "月が綺麗ねと言われたい！".to_string(),
+            "Hello world".to_string(),
+            "君はできない子".to_string(),
+            "初音ミク".to_string(),
+            "강강술래".to_string(),
+            "こんにちは世界".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(res.len(), 6);
+        assert!(res[1].is_empty(), "Linhas puramente latinas não devem gerar sub-linha");
+
+        let l0 = res[0].to_lowercase();
+        let l2 = res[2].to_lowercase();
+        let l3 = res[3].to_lowercase();
+        let l4 = res[4].to_lowercase();
+        let l5 = res[5].to_lowercase();
+
+        assert!(
+            l0.contains("tsuki") && l0.contains("kirei"),
+            "Romaji inesperado linha 0: {}",
+            res[0]
+        );
+        assert!(
+            l2.contains("kimi") && l2.contains("dekinai"),
+            "Romaji inesperado linha 2: {}",
+            res[2]
+        );
+        assert!(
+            l3.contains("hatsune") && l3.contains("miku"),
+            "Romaji inesperado linha 3: {}",
+            res[3]
+        );
+        assert!(
+            l4.contains("ganggang"),
+            "Romanização Hangul inesperada linha 4: {}",
+            res[4]
+        );
+        assert!(
+            l5.contains("konnichiwa") && l5.contains("sekai"),
+            "Romaji inesperado linha 5 (interjeição): {}",
+            res[5]
+        );
     }
 }

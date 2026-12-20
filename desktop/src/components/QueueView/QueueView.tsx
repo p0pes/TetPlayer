@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { ChevronDown, Play, Pause, Trash2, ListMusic, MoreVertical, GripVertical } from "lucide-react";
+import { ChevronDown, Play, Pause, Trash2, ListMusic, ListPlus, MoreVertical, GripVertical } from "lucide-react";
 import { usePlayer } from "../../context/PlayerContext";
 import { usePlaybackProgress } from "../../context/PlaybackProgressContext";
 import { formatTime } from "../../hooks/useLyrics";
@@ -21,6 +21,8 @@ export function QueueView() {
     showPastTracks,
     setShowPastTracks,
     isPlaying,
+    isNowPlayingOpen,
+    nowPlayingTab,
     togglePlayPause,
     handlePlayFromQueue,
     handleRemoveFromQueue,
@@ -29,6 +31,35 @@ export function QueueView() {
     currentQueueIndex,
     openContextMenu,
   } = usePlayer();
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const nowPlayingAnchorRef = useRef<HTMLDivElement | null>(null);
+  const hasAutoScrolledRef = useRef(false);
+
+  // Ao abrir a aba Fila com faixas anteriores expandidas, posiciona o scroll em "Tocando Agora"
+  // para que a música atual e "A Seguir" fiquem imediatamente visíveis (evitando ficar preso no topo do histórico)
+  useEffect(() => {
+    if (!isNowPlayingOpen || nowPlayingTab !== "queue") {
+      hasAutoScrolledRef.current = false;
+      return;
+    }
+    if (hasAutoScrolledRef.current) return;
+    if (pastTracks.length === 0 || !showPastTracks) {
+      hasAutoScrolledRef.current = true;
+      return;
+    }
+    const container = scrollContainerRef.current;
+    const anchor = nowPlayingAnchorRef.current;
+    if (!container || !anchor) return;
+
+    hasAutoScrolledRef.current = true;
+    const frame = window.requestAnimationFrame(() => {
+      if (!scrollContainerRef.current || !nowPlayingAnchorRef.current) return;
+      const targetTop = Math.max(0, nowPlayingAnchorRef.current.offsetTop - 20);
+      scrollContainerRef.current.scrollTop = targetTop;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [isNowPlayingOpen, nowPlayingTab, currentTrack?.id, pastTracks.length, showPastTracks]);
 
   const [draggedIdx, setDraggedIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
@@ -112,7 +143,7 @@ export function QueueView() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto p-6 space-y-6">
+    <div ref={scrollContainerRef} className="relative flex-1 overflow-y-auto p-6 space-y-6">
       {/* 1. Músicas que já passaram (Tocadas Anteriormente) */}
       {pastTracks.length > 0 && (
         <div className="space-y-2">
@@ -139,7 +170,7 @@ export function QueueView() {
                   key={`past-${track.id}-${idx}`}
                   onClick={() => handlePlayFromQueue(idx)}
                   onContextMenu={(e) => openContextMenu(e, track)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl bg-[#12141c]/60 hover:bg-[#1a1e2c] border border-transparent hover:border-[#282d3d] transition-all cursor-pointer group [content-visibility:auto] [contain-intrinsic-size:0_56px] ${
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl bg-[#12141c]/60 hover:bg-[#1a1e2c] border border-transparent hover:border-[#282d3d] transition-all cursor-pointer group [content-visibility:auto] [contain-intrinsic-size:0_56px] ${
                     isUnavailableOffline ? "opacity-40" : ""
                   }`}
                 >
@@ -199,7 +230,7 @@ export function QueueView() {
 
       {/* 2. Faixa Atual: Tocando Agora */}
       {currentTrack && (
-        <div className="space-y-2">
+        <div ref={nowPlayingAnchorRef} className="space-y-2">
           <span className="text-xs font-bold text-[var(--accent-text)] uppercase tracking-wider flex items-center gap-2">
             <span
               className={`w-2 h-2 rounded-full bg-[var(--accent)] ${
@@ -210,7 +241,7 @@ export function QueueView() {
           </span>
           <div
             onContextMenu={(e) => openContextMenu(e, currentTrack)}
-            className="flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#181a26] to-[#12141c] border border-[var(--accent-border)] shadow-lg shadow-[var(--accent-glow)]"
+            className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#181a26] to-[#12141c] border border-[var(--accent-border)] shadow-lg shadow-[var(--accent-glow)]"
           >
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="w-12 h-12 rounded-xl bg-[#171a24] overflow-hidden shrink-0 border border-[var(--accent-border)]">
@@ -275,16 +306,47 @@ export function QueueView() {
             </span>
           </span>
 
-          {upcomingTracks.length > 0 && (
-            <button
-              onClick={handleClearUpcomingQueue}
-              title="Remover todas as próximas faixas da fila"
-              aria-label="Limpar todas as próximas músicas da fila"
-              className="text-[11px] text-[#71778c] hover:text-[var(--accent-text)] font-medium transition-colors cursor-pointer"
-            >
-              Limpar Próximas
-            </button>
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            {(currentTrack || upcomingTracks.length > 0) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const seen = new Set<string>();
+                  const tracksToSave = [
+                    ...(currentTrack ? [currentTrack] : []),
+                    ...upcomingTracks,
+                  ].filter((t) => {
+                    if (!t?.id || seen.has(t.id)) return false;
+                    seen.add(t.id);
+                    return true;
+                  });
+                  if (tracksToSave.length === 0) return;
+                  window.dispatchEvent(
+                    new CustomEvent("tetplayer:save-queue-as-playlist", {
+                      detail: { tracks: tracksToSave },
+                    })
+                  );
+                }}
+                title="Salvar fila atual como nova playlist no YouTube Music"
+                aria-label="Salvar fila como playlist"
+                className="inline-flex items-center gap-1 text-[11px] text-[#8c91a4] hover:text-white font-medium transition-colors cursor-pointer"
+              >
+                <ListPlus className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                <span>Salvar como Playlist</span>
+              </button>
+            )}
+
+            {upcomingTracks.length > 0 && (
+              <button
+                onClick={handleClearUpcomingQueue}
+                title="Remover todas as próximas faixas da fila"
+                aria-label="Limpar todas as próximas músicas da fila"
+                className="text-[11px] text-[#71778c] hover:text-[var(--accent-text)] font-medium transition-colors cursor-pointer"
+              >
+                Limpar Próximas
+              </button>
+            )}
+          </div>
         </div>
 
         {upcomingTracks.length === 0 ? (
@@ -309,7 +371,7 @@ export function QueueView() {
                   data-queue-idx={actualIdx}
                   onClick={() => handlePlayFromQueue(actualIdx)}
                   onContextMenu={(e) => openContextMenu(e, track)}
-                  className={`flex items-center justify-between p-2.5 rounded-xl transition-all duration-150 ease-out cursor-pointer group [content-visibility:auto] [contain-intrinsic-size:0_60px] ${
+                  className={`flex items-center justify-between gap-3 p-2.5 rounded-xl transition-all duration-150 ease-out cursor-pointer group [content-visibility:auto] [contain-intrinsic-size:0_60px] ${
                     isUnavailableOffline ? "opacity-40" : ""
                   } ${isBeingDragged
                       ? "opacity-35 scale-[0.98] border border-dashed border-[var(--accent)] bg-[#1e2334] shadow-inner"

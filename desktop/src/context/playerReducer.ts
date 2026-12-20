@@ -35,7 +35,17 @@ export type QueueAction =
   | { type: "ADD_TO_END"; payload: { track: Track } }
   | { type: "ADD_TRACKS_TO_END"; payload: { tracks: Track[] } }
   | { type: "SET_TRACK_INDEX"; payload: { index: number } }
-  | { type: "REORDER_QUEUE"; payload: { fromIndex: number; toIndex: number } };
+  | { type: "REORDER_QUEUE"; payload: { fromIndex: number; toIndex: number } }
+  | {
+      type: "RESTORE_QUEUE_SNAPSHOT";
+      payload: {
+        currentTrack: Track | null;
+        activeQueue: Track[];
+        originalQueue: Track[];
+        currentQueueIndex: number;
+        isShuffle: boolean;
+      };
+    };
 
 /**
  * Embaralha um array via algoritmo Fisher-Yates de forma pura
@@ -531,6 +541,19 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
         activeQueue: newActiveQueue,
         originalQueue: newOriginalQueue,
         currentQueueIndex: newCurrentIndex,
+      };
+    }
+
+    case "RESTORE_QUEUE_SNAPSHOT": {
+      const { currentTrack, activeQueue, originalQueue, currentQueueIndex, isShuffle } =
+        action.payload;
+      return {
+        ...state,
+        currentTrack,
+        activeQueue: [...activeQueue],
+        originalQueue: [...originalQueue],
+        currentQueueIndex,
+        isShuffle,
       };
     }
 

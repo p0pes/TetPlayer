@@ -323,8 +323,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </aside>
 
-          {/* Painel de Conteúdo da Aba Ativa */}
-          <main key={activeTab} className="flex-1 p-6 overflow-y-auto space-y-6 animate-view-fade">
+          {/* Painel de Conteúdo da Aba Ativa com fade sutil inferior indicando rolagem */}
+          <div className="relative flex-1 flex flex-col min-h-0 overflow-hidden">
+            <main key={activeTab} className="flex-1 p-6 pb-10 overflow-y-auto space-y-6 animate-view-fade">
             {/* ============================================================== */}
             {/* ABA 1: ÁUDIO & REPRODUÇÃO                                      */}
             {/* ============================================================== */}
@@ -1216,7 +1217,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </p>
               </div>
             )}
-          </main>
+            </main>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 inset-x-0 h-8 bg-gradient-to-t from-[#0d0f17] via-[#0d0f17]/70 to-transparent"
+            />
+          </div>
         </div>
 
         {/* Rodapé com versão instalada e botão de fechar */}

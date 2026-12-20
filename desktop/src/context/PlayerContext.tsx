@@ -12,10 +12,25 @@ import React, {
 } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Track, RepeatMode, NowPlayingTab, NowPlayingMediaMode, PlaybackSyncEvent } from "../types";
+import { Undo2, X } from "lucide-react";
+import {
+  Track,
+  RepeatMode,
+  SleepTimerMode,
+  NowPlayingTab,
+  NowPlayingMediaMode,
+  PlaybackSyncEvent,
+  VideoCounterpartInfo,
+} from "../types";
 import { useYouTubePlayer, PLAYER_TIME_STORAGE_KEY } from "../hooks/useYouTubePlayer";
 import { useAuroraColor, prefetchArtworkColors } from "../hooks/useAuroraColor";
-import { prefetchStreamInfo } from "../services/streamCache";
+import {
+  fetchVideoCounterpartCached,
+  getCachedVideoCounterpart,
+  mapCounterpartTimestamp,
+  prefetchStreamInfo,
+  prefetchVideoCounterpart,
+} from "../services/streamCache";
 import { useMediaSession } from "../hooks/useMediaSession";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 import { prefetchTrackLyrics } from "../hooks/useLyrics";
@@ -57,6 +72,14 @@ interface PlayerContextType {
   isAutoplayRadio: boolean;
   toggleAutoplayRadio: () => void;
 
+  sleepTimerMode: SleepTimerMode;
+  sleepTimerEndAt: number | null;
+  startSleepTimer: (option: number | "end_of_track") => void;
+  cancelSleepTimer: () => void;
+
+  canUndoQueue: boolean;
+  undoQueueChange: () => void;
+
   isMiniPlayer: boolean;
   toggleMiniPlayer: () => void;
 
@@ -72,6 +95,8 @@ interface PlayerContextType {
   nowPlayingTab: NowPlayingTab;
   nowPlayingMediaMode: NowPlayingMediaMode;
   setNowPlayingMediaMode: (mode: NowPlayingMediaMode) => void;
+  activeVideoId: string | null;
+  currentTrackCounterpart: VideoCounterpartInfo | null;
   getExactPlaybackTime: () => number;
   subscribePlaybackSync: (listener: (event: PlaybackSyncEvent) => void) => () => void;
   showLyrics: boolean;
@@ -227,9 +252,18 @@ export function PlayerProvider({
   const closeDrawerTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [nowPlayingTab, setNowPlayingTabState] = useState<NowPlayingTab>("lyrics");
   const [nowPlayingMediaMode, setNowPlayingMediaModeState] = useState<NowPlayingMediaMode>("music");
-  const setNowPlayingMediaMode = useCallback((mode: NowPlayingMediaMode) => {
-    setNowPlayingMediaModeState(mode);
-  }, []);
+  const nowPlayingMediaModeRef = useRef<NowPlayingMediaMode>(nowPlayingMediaMode);
+  nowPlayingMediaModeRef.current = nowPlayingMediaMode;
+  const [currentTrackCounterpart, setCurrentTrackCounterpart] =
+    useState<VideoCounterpartInfo | null>(null);
+  const currentTrackCounterpartRef = useRef<VideoCounterpartInfo | null>(null);
+  currentTrackCounterpartRef.current = currentTrackCounterpart;
+  const [activePlaybackVideoId, setActivePlaybackVideoId] = useState<string | null>(
+    () => currentTrack?.id ?? null
+  );
+  const activePlaybackVideoIdRef = useRef<string | null>(activePlaybackVideoId);
+  activePlaybackVideoIdRef.current = activePlaybackVideoId;
+  const counterpartRequestIdRef = useRef(0);
   const [showLyrics, setShowLyrics] = useState(false);
   const [showPastTracks, setShowPastTracks] = useState(true);
 
@@ -323,12 +357,229 @@ export function PlayerProvider({
     crossfadeSeconds,
     outputRoute,
     onRemoteCommand: (cmd) => MobileHubService.sendRemoteCommand(cmd),
-    onTrackEnded: () => handleNextTrack(false),
+    onTrackEnded: () => {
+      if (sleepTimerModeRef.current === "end_of_track") {
+        setSleepTimerMode("off");
+        setSleepTimerEndAt(null);
+        sleepTimerModeRef.current = "off";
+        pausePlayback();
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: { message: "Sleep Timer: reprodução pausada ao final da música." },
+            })
+          );
+        }
+        return;
+      }
+      handleNextTrack(false);
+    },
     onTrackError: (msg) => setErrorMessage(msg),
   });
 
   const isPlayingStateRef = useRef(isPlaying);
   isPlayingStateRef.current = isPlaying;
+
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+
+  // Sleep Timer (Item 4.4) — armazena timestamp final para evitar re-render de 1s no PlayerContext
+  const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>("off");
+  const [sleepTimerEndAt, setSleepTimerEndAt] = useState<number | null>(null);
+  const sleepTimerModeRef = useRef<SleepTimerMode>("off");
+  sleepTimerModeRef.current = sleepTimerMode;
+  const sleepFadeOriginalVolRef = useRef<number | null>(null);
+  const sleepRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleUserVolumeChange = useCallback(
+    (newVol: number) => {
+      // Se o usuário ajustar manualmente o volume durante o fade-out do Sleep Timer, respeita o novo valor
+      if (sleepFadeOriginalVolRef.current !== null) {
+        sleepFadeOriginalVolRef.current = null;
+      }
+      if (sleepRestoreTimerRef.current) {
+        clearTimeout(sleepRestoreTimerRef.current);
+        sleepRestoreTimerRef.current = null;
+      }
+      changeVolume(newVol, { persist: true });
+    },
+    [changeVolume]
+  );
+
+  const startSleepTimer = useCallback((option: number | "end_of_track") => {
+    if (sleepRestoreTimerRef.current) {
+      clearTimeout(sleepRestoreTimerRef.current);
+      sleepRestoreTimerRef.current = null;
+    }
+    if (sleepFadeOriginalVolRef.current !== null) {
+      changeVolume(sleepFadeOriginalVolRef.current, { persist: false });
+      sleepFadeOriginalVolRef.current = null;
+    }
+
+    if (option === "end_of_track") {
+      setSleepTimerMode("end_of_track");
+      setSleepTimerEndAt(null);
+      sleepTimerModeRef.current = "end_of_track";
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("tetplayer:toast", {
+            detail: { message: "Sleep Timer: parar ao final da música atual." },
+          })
+        );
+      }
+      return;
+    }
+
+    const minutes = Math.max(1, Math.round(option));
+    const endAt = Date.now() + minutes * 60_000;
+    setSleepTimerMode("minutes");
+    setSleepTimerEndAt(endAt);
+    sleepTimerModeRef.current = "minutes";
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("tetplayer:toast", {
+          detail: { message: `Sleep Timer ativado para ${minutes} minutos.` },
+        })
+      );
+    }
+  }, [changeVolume]);
+
+  const cancelSleepTimer = useCallback(() => {
+    if (sleepRestoreTimerRef.current) {
+      clearTimeout(sleepRestoreTimerRef.current);
+      sleepRestoreTimerRef.current = null;
+    }
+    setSleepTimerMode("off");
+    setSleepTimerEndAt(null);
+    sleepTimerModeRef.current = "off";
+    if (sleepFadeOriginalVolRef.current !== null) {
+      changeVolume(sleepFadeOriginalVolRef.current, { persist: false });
+      sleepFadeOriginalVolRef.current = null;
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("tetplayer:toast", {
+          detail: { message: "Sleep Timer cancelado." },
+        })
+      );
+    }
+  }, [changeVolume]);
+
+  useEffect(() => {
+    return () => {
+      if (sleepRestoreTimerRef.current) {
+        clearTimeout(sleepRestoreTimerRef.current);
+        sleepRestoreTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sleepTimerMode !== "minutes" || sleepTimerEndAt === null) return;
+
+    const FADE_WINDOW_MS = 20_000;
+
+    const intervalId = window.setInterval(() => {
+      const remaining = sleepTimerEndAt - Date.now();
+      if (remaining <= 0) {
+        window.clearInterval(intervalId);
+        pausePlayback();
+        setSleepTimerMode("off");
+        setSleepTimerEndAt(null);
+        sleepTimerModeRef.current = "off";
+
+        const origVol = sleepFadeOriginalVolRef.current;
+        sleepFadeOriginalVolRef.current = null;
+        if (origVol !== null) {
+          if (sleepRestoreTimerRef.current) {
+            clearTimeout(sleepRestoreTimerRef.current);
+          }
+          // Ref independente do ciclo do efeito: nunca é cancelado por setSleepTimerMode("off")!
+          sleepRestoreTimerRef.current = setTimeout(() => {
+            sleepRestoreTimerRef.current = null;
+            changeVolume(origVol, { persist: false });
+          }, 180);
+        }
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("tetplayer:toast", {
+              detail: { message: "Sleep Timer encerrado — reprodução pausada." },
+            })
+          );
+        }
+        return;
+      }
+
+      if (remaining <= FADE_WINDOW_MS && isPlayingStateRef.current) {
+        if (sleepFadeOriginalVolRef.current === null) {
+          sleepFadeOriginalVolRef.current = volumeRef.current;
+        }
+        const factor = Math.max(0, Math.min(1, remaining / FADE_WINDOW_MS));
+        const fadedVol = Number((sleepFadeOriginalVolRef.current * factor).toFixed(3));
+        // Atenuação transitória sem corromper tetplayer_volume no localStorage
+        changeVolume(fadedVol, { persist: false });
+      }
+    }, 500);
+
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [sleepTimerMode, sleepTimerEndAt, pausePlayback, changeVolume]);
+
+  // Queue Undo Snapshot (Item 4.5 — protege contra substituição ou limpeza acidental da fila por 5s)
+  interface QueueUndoSnapshot {
+    label: string;
+    currentTrack: Track | null;
+    activeQueue: Track[];
+    originalQueue: Track[];
+    currentQueueIndex: number;
+    currentTime: number;
+    isShuffle: boolean;
+    wasPlaying: boolean;
+  }
+
+  const [queueUndoSnapshot, setQueueUndoSnapshot] = useState<QueueUndoSnapshot | null>(null);
+  const queueUndoSnapshotRef = useRef<QueueUndoSnapshot | null>(null);
+  queueUndoSnapshotRef.current = queueUndoSnapshot;
+  const queueUndoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const dismissQueueUndo = useCallback(() => {
+    if (queueUndoTimerRef.current) {
+      clearTimeout(queueUndoTimerRef.current);
+      queueUndoTimerRef.current = null;
+    }
+    setQueueUndoSnapshot(null);
+  }, []);
+
+  const captureQueueUndo = useCallback((label: string) => {
+    if (activeQueueRef.current.length === 0) return;
+    if (queueUndoTimerRef.current) {
+      clearTimeout(queueUndoTimerRef.current);
+    }
+    const snapshot: QueueUndoSnapshot = {
+      label,
+      currentTrack: currentTrackRef.current,
+      activeQueue: [...activeQueueRef.current],
+      originalQueue: [...originalQueueRef.current],
+      currentQueueIndex: currentQueueIndexRef.current,
+      currentTime: currentTimeRef.current,
+      isShuffle: isShuffleRef.current,
+      wasPlaying: isPlayingStateRef.current,
+    };
+    setQueueUndoSnapshot(snapshot);
+    queueUndoTimerRef.current = setTimeout(() => {
+      queueUndoTimerRef.current = null;
+      setQueueUndoSnapshot(null);
+    }, 5500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (queueUndoTimerRef.current) {
+        clearTimeout(queueUndoTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentTimeRef = useRef(currentTime);
   currentTimeRef.current = currentTime;
@@ -338,15 +589,168 @@ export function PlayerProvider({
   // Controle de reprodução iniciada para restauração de sessão (Item 4.3)
   const hasStartedPlaybackRef = useRef(false);
 
+  // Resolve o videoId efetivo de reprodução (Música = track.id; Vídeo = contraparte OMV oficial quando online)
+  const resolvePlaybackVideoIdForTrack = useCallback(
+    (track: Track | null, mode: NowPlayingMediaMode = nowPlayingMediaModeRef.current): string | null => {
+      if (!track?.id) return null;
+      if (mode === "video" && NetworkService.isOnline()) {
+        const cached =
+          currentTrackCounterpartRef.current?.source_video_id === track.id
+            ? currentTrackCounterpartRef.current
+            : getCachedVideoCounterpart(track.id);
+        if (cached?.has_distinct_counterpart && cached.music_video_id) {
+          return cached.music_video_id;
+        }
+      }
+      return track.id;
+    },
+    []
+  );
+
+  const loadTrackWithCounterpart = useCallback(
+    (track: Track, seekSec = 0, isManual = false, autoPlay = true) => {
+      const targetId = resolvePlaybackVideoIdForTrack(track) ?? track.id;
+      activePlaybackVideoIdRef.current = targetId;
+      setActivePlaybackVideoId(targetId);
+      loadAndPlayVideo(targetId, seekSec, isManual, autoPlay);
+    },
+    [resolvePlaybackVideoIdForTrack, loadAndPlayVideo]
+  );
+
+  // Alterna Música <-> Vídeo conectando automaticamente faixas de álbum (ATV) ao videoclipe oficial (OMV)
+  const setNowPlayingMediaMode = useCallback(
+    (nextMode: NowPlayingMediaMode) => {
+      const prevMode = nowPlayingMediaModeRef.current;
+      nowPlayingMediaModeRef.current = nextMode;
+      setNowPlayingMediaModeState(nextMode);
+
+      if (prevMode === nextMode) return;
+      const track = currentTrackRef.current;
+      if (!track?.id || outputRouteRef.current === "MOBILE_PHONE") return;
+
+      const info =
+        currentTrackCounterpartRef.current?.source_video_id === track.id
+          ? currentTrackCounterpartRef.current
+          : getCachedVideoCounterpart(track.id);
+
+      const targetVideoId =
+        nextMode === "video" &&
+        NetworkService.isOnline() &&
+        info?.has_distinct_counterpart &&
+        info.music_video_id
+          ? info.music_video_id
+          : track.id;
+
+      // Se a faixa já é o próprio vídeo (ou não há contraparte distinta), mantém áudio 100% contínuo (0ms)
+      if (targetVideoId === activePlaybackVideoIdRef.current) {
+        return;
+      }
+
+      const liveTime = getExactPlaybackTime();
+      const mappedTime = mapCounterpartTimestamp(
+        liveTime,
+        info,
+        nextMode === "video" ? "audioToVideo" : "videoToAudio"
+      );
+
+      activePlaybackVideoIdRef.current = targetVideoId;
+      setActivePlaybackVideoId(targetVideoId);
+
+      if (hasStartedPlaybackRef.current) {
+        loadAndPlayVideo(targetVideoId, mappedTime, true, isPlayingStateRef.current);
+      }
+    },
+    [getExactPlaybackTime, loadAndPlayVideo]
+  );
+
+  // Resolve em background a contraparte Música (ATV) <-> Videoclipe Oficial (OMV) da faixa atual
+  useEffect(() => {
+    const reqId = ++counterpartRequestIdRef.current;
+    const track = currentTrack;
+
+    if (!track?.id) {
+      setCurrentTrackCounterpart(null);
+      activePlaybackVideoIdRef.current = null;
+      setActivePlaybackVideoId(null);
+      return;
+    }
+
+    const cached = getCachedVideoCounterpart(track.id);
+    if (cached) {
+      setCurrentTrackCounterpart(cached);
+      const desiredId =
+        nowPlayingMediaModeRef.current === "video" &&
+        NetworkService.isOnline() &&
+        cached.has_distinct_counterpart &&
+        cached.music_video_id
+          ? cached.music_video_id
+          : track.id;
+
+      if (desiredId !== activePlaybackVideoIdRef.current) {
+        activePlaybackVideoIdRef.current = desiredId;
+        setActivePlaybackVideoId(desiredId);
+        if (hasStartedPlaybackRef.current && outputRouteRef.current !== "MOBILE_PHONE") {
+          const mapped = mapCounterpartTimestamp(
+            getExactPlaybackTime(),
+            cached,
+            nowPlayingMediaModeRef.current === "video" ? "audioToVideo" : "videoToAudio"
+          );
+          loadAndPlayVideo(desiredId, mapped, true, isPlayingStateRef.current);
+        }
+      }
+      return;
+    }
+
+    setCurrentTrackCounterpart(null);
+    if (!NetworkService.isOnline()) return;
+
+    let cancelled = false;
+    fetchVideoCounterpartCached(track.id, track.title, track.artist, 5500)
+      .then((info) => {
+        if (
+          cancelled ||
+          reqId !== counterpartRequestIdRef.current ||
+          currentTrackRef.current?.id !== track.id
+        ) {
+          return;
+        }
+        setCurrentTrackCounterpart(info);
+
+        if (
+          info?.has_distinct_counterpart &&
+          info.music_video_id &&
+          nowPlayingMediaModeRef.current === "video" &&
+          NetworkService.isOnline() &&
+          info.music_video_id !== activePlaybackVideoIdRef.current
+        ) {
+          activePlaybackVideoIdRef.current = info.music_video_id;
+          setActivePlaybackVideoId(info.music_video_id);
+          if (hasStartedPlaybackRef.current && outputRouteRef.current !== "MOBILE_PHONE") {
+            const mapped = mapCounterpartTimestamp(
+              getExactPlaybackTime(),
+              info,
+              "audioToVideo"
+            );
+            loadAndPlayVideo(info.music_video_id, mapped, true, isPlayingStateRef.current);
+          }
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrack?.id, getExactPlaybackTime, loadAndPlayVideo]);
+
   const handlePlay = useCallback(() => {
     if (!currentTrackRef.current) return;
     if (!hasStartedPlaybackRef.current) {
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(currentTrackRef.current.id, currentTimeRef.current, true);
+      loadTrackWithCounterpart(currentTrackRef.current, currentTimeRef.current, true);
       return;
     }
     playPlayback();
-  }, [playPlayback, loadAndPlayVideo]);
+  }, [playPlayback, loadTrackWithCounterpart]);
 
   const handlePause = useCallback(() => {
     if (!currentTrackRef.current || !hasStartedPlaybackRef.current) return;
@@ -357,11 +761,11 @@ export function PlayerProvider({
     if (!currentTrackRef.current) return;
     if (!hasStartedPlaybackRef.current) {
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(currentTrackRef.current.id, currentTimeRef.current, true);
+      loadTrackWithCounterpart(currentTrackRef.current, currentTimeRef.current, true);
       return;
     }
     rawTogglePlayPause();
-  }, [rawTogglePlayPause, loadAndPlayVideo]);
+  }, [rawTogglePlayPause, loadTrackWithCounterpart]);
 
   // Persistência leve apenas do tempo (evita serializar duas filas inteiras a cada 4s)
   const saveTimeOnly = useCallback(() => {
@@ -486,7 +890,7 @@ export function PlayerProvider({
         MobileHubService.sendRemoteCommand({ action: "STOP" });
         if (track && isPlayingStateRef.current) {
           hasStartedPlaybackRef.current = true;
-          loadAndPlayVideo(track.id, currentTimeRef.current, true);
+          loadTrackWithCounterpart(track, currentTimeRef.current, true);
         } else {
           hasStartedPlaybackRef.current = false;
         }
@@ -499,7 +903,7 @@ export function PlayerProvider({
         }
       }
     },
-    [silenceLocalForRemote, loadAndPlayVideo]
+    [silenceLocalForRemote, loadTrackWithCounterpart]
   );
 
   const trayHandlersRef = useRef({
@@ -681,6 +1085,19 @@ export function PlayerProvider({
         },
       });
     } else {
+      const prevQueue = activeQueueRef.current;
+      const prevCompareQueue =
+        isShuffleRef.current && originalQueueRef.current.length > 0
+          ? originalQueueRef.current
+          : prevQueue;
+      const isDifferentQueue =
+        prevQueue.length >= 2 &&
+        (prevCompareQueue.length !== queue.length ||
+          prevCompareQueue[0]?.id !== queue[0]?.id ||
+          prevCompareQueue[prevCompareQueue.length - 1]?.id !== queue[queue.length - 1]?.id);
+      if (isDifferentQueue) {
+        captureQueueUndo(`Fila anterior substituída (${prevQueue.length} faixas)`);
+      }
       dispatchQueue({
         type: "PLAY_TRACK_WITH_QUEUE",
         payload: { track, queue, index },
@@ -688,8 +1105,36 @@ export function PlayerProvider({
     }
 
     hasStartedPlaybackRef.current = true;
-    loadAndPlayVideo(track.id, 0, true);
+    loadTrackWithCounterpart(track, 0, true);
   }
+
+  const undoQueueChange = useCallback(() => {
+    const snap = queueUndoSnapshotRef.current;
+    if (!snap) return;
+    dismissQueueUndo();
+    radioRequestIdRef.current += 1;
+    dispatchQueue({
+      type: "RESTORE_QUEUE_SNAPSHOT",
+      payload: {
+        currentTrack: snap.currentTrack,
+        activeQueue: snap.activeQueue,
+        originalQueue: snap.originalQueue,
+        currentQueueIndex: snap.currentQueueIndex,
+        isShuffle: snap.isShuffle,
+      },
+    });
+    if (snap.currentTrack) {
+      hasStartedPlaybackRef.current = snap.wasPlaying;
+      loadTrackWithCounterpart(snap.currentTrack, snap.currentTime, snap.wasPlaying);
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent("tetplayer:toast", {
+          detail: { message: "Fila anterior restaurada!" },
+        })
+      );
+    }
+  }, [dismissQueueUndo, loadTrackWithCounterpart]);
 
   function toggleShuffle() {
     dispatchQueue({ type: "TOGGLE_SHUFFLE" });
@@ -731,7 +1176,7 @@ export function PlayerProvider({
       recordTrackPlayed(track);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: idx } });
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(track.id, 0, true);
+      loadTrackWithCounterpart(track, 0, true);
     }
   }
 
@@ -755,13 +1200,22 @@ export function PlayerProvider({
           radioRequestIdRef.current += 1;
           recordTrackPlayed(nextTrack);
           hasStartedPlaybackRef.current = true;
-          loadAndPlayVideo(nextTrack.id, 0, true);
+          loadTrackWithCounterpart(nextTrack, 0, true);
         }
       }
     }
   }
 
   function handleClearUpcomingQueue() {
+    const upcomingCount = Math.max(
+      0,
+      activeQueueRef.current.length - currentQueueIndexRef.current - 1
+    );
+    if (upcomingCount > 0) {
+      captureQueueUndo(
+        `${upcomingCount} ${upcomingCount === 1 ? "próxima faixa removida" : "próximas faixas removidas"}`
+      );
+    }
     dispatchQueue({ type: "CLEAR_UPCOMING_QUEUE" });
   }
 
@@ -797,7 +1251,7 @@ export function PlayerProvider({
           recordTrackPlayed(nextTrack);
           dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
           hasStartedPlaybackRef.current = true;
-          loadAndPlayVideo(nextTrack.id, 0, isManual);
+          loadTrackWithCounterpart(nextTrack, 0, isManual);
           return;
         }
       }
@@ -809,7 +1263,7 @@ export function PlayerProvider({
             recordTrackPlayed(wrapTrack);
             dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
             hasStartedPlaybackRef.current = true;
-            loadAndPlayVideo(wrapTrack.id, 0, isManual);
+            loadTrackWithCounterpart(wrapTrack, 0, isManual);
             return;
           }
         }
@@ -824,14 +1278,14 @@ export function PlayerProvider({
       recordTrackPlayed(nextTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: nextIndex } });
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(nextTrack.id, 0, isManual);
+      loadTrackWithCounterpart(nextTrack, 0, isManual);
     } else if (repeat === "all" && queue.length > 0) {
       const firstTrack = queue[0];
       radioRequestIdRef.current += 1;
       recordTrackPlayed(firstTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: 0 } });
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(firstTrack.id, 0, isManual);
+      loadTrackWithCounterpart(firstTrack, 0, isManual);
     } else if (isAutoplayRadioRef.current && currentTrackRef.current) {
       // Autoplay Infinito: busca recomendações da rádio do YouTube Music
       const lastTrack = currentTrackRef.current;
@@ -863,7 +1317,7 @@ export function PlayerProvider({
               payload: { index: nextIdx },
             });
             hasStartedPlaybackRef.current = true;
-            loadAndPlayVideo(firstNew.id, 0, isManual);
+            loadTrackWithCounterpart(firstNew, 0, isManual);
           }
         })
         .catch((err) => {
@@ -896,7 +1350,7 @@ export function PlayerProvider({
           recordTrackPlayed(prevTrack);
           dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
           hasStartedPlaybackRef.current = true;
-          loadAndPlayVideo(prevTrack.id, 0, true);
+          loadTrackWithCounterpart(prevTrack, 0, true);
           return;
         }
       }
@@ -908,7 +1362,7 @@ export function PlayerProvider({
             recordTrackPlayed(lastTrack);
             dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: i } });
             hasStartedPlaybackRef.current = true;
-            loadAndPlayVideo(lastTrack.id, 0, true);
+            loadTrackWithCounterpart(lastTrack, 0, true);
             return;
           }
         }
@@ -923,7 +1377,7 @@ export function PlayerProvider({
       recordTrackPlayed(prevTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: prevIndex } });
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(prevTrack.id, 0, true);
+      loadTrackWithCounterpart(prevTrack, 0, true);
     } else if (repeat === "all" && queue.length > 0) {
       const lastIndex = queue.length - 1;
       const lastTrack = queue[lastIndex];
@@ -931,7 +1385,7 @@ export function PlayerProvider({
       recordTrackPlayed(lastTrack);
       dispatchQueue({ type: "PLAY_FROM_QUEUE", payload: { index: lastIndex } });
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(lastTrack.id, 0, true);
+      loadTrackWithCounterpart(lastTrack, 0, true);
     }
   }
 
@@ -943,10 +1397,10 @@ export function PlayerProvider({
       if (wasEmpty && track?.id) {
         recordTrackPlayed(track);
         hasStartedPlaybackRef.current = true;
-        loadAndPlayVideo(track.id, 0, true);
+        loadTrackWithCounterpart(track, 0, true);
       }
     },
-    [loadAndPlayVideo]
+    [loadTrackWithCounterpart]
   );
 
   useEffect(() => {
@@ -964,7 +1418,7 @@ export function PlayerProvider({
     if (wasEmpty && track?.id) {
       recordTrackPlayed(track);
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(track.id, 0, true);
+      loadTrackWithCounterpart(track, 0, true);
     }
   }
 
@@ -974,7 +1428,7 @@ export function PlayerProvider({
     if (wasEmpty && tracks.length > 0 && tracks[0]?.id) {
       recordTrackPlayed(tracks[0]);
       hasStartedPlaybackRef.current = true;
-      loadAndPlayVideo(tracks[0].id, 0, true);
+      loadTrackWithCounterpart(tracks[0], 0, true);
     }
   }
 
@@ -1053,7 +1507,7 @@ export function PlayerProvider({
   }, []);
 
   function handleVolumeChange(e: React.ChangeEvent<HTMLInputElement>) {
-    changeVolume(parseFloat(e.target.value));
+    handleUserVolumeChange(parseFloat(e.target.value));
   }
 
   // Segmentação memoizada da fila ativa
@@ -1350,6 +1804,7 @@ export function PlayerProvider({
     if (nextTrack?.id && prefetchedTrackIdRef.current !== nextTrack.id) {
       prefetchedTrackIdRef.current = nextTrack.id;
       prefetchStreamInfo(nextTrack.id);
+      prefetchVideoCounterpart(nextTrack.id, nextTrack.title, nextTrack.artist);
       if (secondNextTrack?.id) {
         prefetchStreamInfo(secondNextTrack.id);
       }
@@ -1428,6 +1883,12 @@ export function PlayerProvider({
       cycleCrossfade,
       isAutoplayRadio,
       toggleAutoplayRadio,
+      sleepTimerMode,
+      sleepTimerEndAt,
+      startSleepTimer,
+      cancelSleepTimer,
+      canUndoQueue: queueUndoSnapshot !== null,
+      undoQueueChange,
       isMiniPlayer,
       toggleMiniPlayer,
       outputRoute,
@@ -1441,6 +1902,8 @@ export function PlayerProvider({
       nowPlayingTab,
       nowPlayingMediaMode,
       setNowPlayingMediaMode,
+      activeVideoId: activePlaybackVideoId ?? currentTrack?.id ?? null,
+      currentTrackCounterpart,
       getExactPlaybackTime,
       subscribePlaybackSync,
       showLyrics,
@@ -1462,7 +1925,7 @@ export function PlayerProvider({
       togglePlayPause: handleTogglePlayPause,
       handleSeekTo: seekTo,
       handleVolumeChange,
-      setVolume: changeVolume,
+      setVolume: handleUserVolumeChange,
       toggleMute,
       handlePlayNext,
       handleAddToQueue,
@@ -1491,6 +1954,12 @@ export function PlayerProvider({
       repeatMode,
       crossfadeSeconds,
       isAutoplayRadio,
+      sleepTimerMode,
+      sleepTimerEndAt,
+      startSleepTimer,
+      cancelSleepTimer,
+      queueUndoSnapshot,
+      undoQueueChange,
       isMiniPlayer,
       outputRoute,
       setOutputRoute,
@@ -1503,6 +1972,8 @@ export function PlayerProvider({
       nowPlayingTab,
       nowPlayingMediaMode,
       setNowPlayingMediaMode,
+      activePlaybackVideoId,
+      currentTrackCounterpart,
       getExactPlaybackTime,
       subscribePlaybackSync,
       showLyrics,
@@ -1536,6 +2007,35 @@ export function PlayerProvider({
           contextPlaylistId={contextMenuPlaylistId}
           onClose={closeContextMenu}
         />
+
+        {/* Toast Flutuante de Desfazer Substituição/Limpeza da Fila (Queue Undo — Item 4.5) */}
+        {queueUndoSnapshot && !isMiniPlayer && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-[94px] left-1/2 -translate-x-1/2 z-[60] flex items-center gap-3 pl-3.5 pr-2 py-2 rounded-2xl bg-[#131623]/95 backdrop-blur-2xl border border-[#2b3148] shadow-2xl text-xs text-white animate-view-fade select-none"
+          >
+            <Undo2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+            <span className="text-[#d2d6e4] font-medium whitespace-nowrap">
+              {queueUndoSnapshot.label}
+            </span>
+            <button
+              type="button"
+              onClick={undoQueueChange}
+              className="px-2.5 py-1 rounded-xl bg-[var(--accent)] hover:opacity-90 text-white text-xs font-bold transition-opacity cursor-pointer shrink-0"
+            >
+              Desfazer
+            </button>
+            <button
+              type="button"
+              onClick={dismissQueueUndo}
+              aria-label="Dispensar aviso de desfazer fila"
+              className="p-1 rounded-lg text-[#71778c] hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Modal de Pareamento e Roteamento de Áudio do TetPlayer Mobile Hub (Fase 0) */}
         <MobileHubModal

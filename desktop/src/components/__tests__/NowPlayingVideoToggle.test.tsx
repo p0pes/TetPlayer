@@ -15,6 +15,7 @@ const mockTrack: Track = {
 };
 
 let mockMediaMode: NowPlayingMediaMode = "music";
+let mockActiveVideoId: string | null = mockTrack.id;
 let mockPlaybackTime = 42.5;
 const syncListeners = new Set<(event: PlaybackSyncEvent) => void>();
 
@@ -42,6 +43,7 @@ vi.mock("../../context/PlayerContext", () => ({
     setNowPlayingTab: setNowPlayingTabMock,
     nowPlayingMediaMode: mockMediaMode,
     setNowPlayingMediaMode: setNowPlayingMediaModeMock,
+    activeVideoId: mockActiveVideoId,
     getExactPlaybackTime: () => mockPlaybackTime,
     subscribePlaybackSync: subscribePlaybackSyncMock,
     activeQueue: [mockTrack],
@@ -85,6 +87,7 @@ vi.mock("../../services/network", () => ({
 describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo", () => {
   beforeEach(() => {
     mockMediaMode = "music";
+    mockActiveVideoId = mockTrack.id;
     mockPlaybackTime = 42.5;
     mockIsOnline = true;
     syncListeners.clear();
@@ -163,6 +166,7 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
     const videoEl = await waitFor(() => {
       const el = document.querySelector("video") as HTMLVideoElement | null;
       expect(el).not.toBeNull();
+      expect(el?.getAttribute("src")).toBe("https://example.googlevideo.com/video720.mp4");
       return el!;
     });
 
@@ -278,8 +282,9 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
     );
 
     const videoEl = await waitFor(() => {
-      const el = document.querySelector("video");
+      const el = document.querySelector("video") as HTMLVideoElement | null;
       expect(el).not.toBeNull();
+      expect(el?.getAttribute("src")).toBe("https://example.googlevideo.com/video720.mp4");
       return el!;
     });
 
@@ -336,5 +341,126 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
       expect(videoEl?.getAttribute("src")).toBe("https://example.googlevideo.com/video720.mp4");
       expect(videoEl?.muted).toBe(true);
     });
+  });
+
+  it("ajusta dinamicamente o aspect ratio do vídeo (ex: 1:1 sem tarjas pretas) e oculta SpectrumVisualizer no modo Vídeo", async () => {
+    fetchStreamInfoCachedMock.mockResolvedValue({
+      video_id: mockTrack.id,
+      title: mockTrack.title,
+      artist: mockTrack.artist,
+      stream_url: "https://example.googlevideo.com/audio",
+      video_stream_url: "https://example.googlevideo.com/square720.mp4",
+      video_width: 720,
+      video_height: 720,
+    });
+
+    mockMediaMode = "music";
+    const { rerender } = render(<NowPlayingDrawer />);
+    expect(screen.getByTestId("spectrum-mock")).toBeInTheDocument();
+
+    mockMediaMode = "video";
+    rerender(<NowPlayingDrawer />);
+    expect(screen.queryByTestId("spectrum-mock")).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      const frame = screen.getByTestId("video-aspect-frame");
+      expect(frame).toHaveAttribute("data-aspect-ratio", "1.000");
+    });
+  });
+
+  it("permite alternar o Modo Teatro ocultando o painel lateral e reabre ao selecionar Fila ou Letras", () => {
+    render(<NowPlayingDrawer />);
+
+    expect(screen.getByTestId("queue-view-mock")).toBeInTheDocument();
+
+    const theaterBtn = screen.getByRole("button", {
+      name: /Modo teatro: ocultar painel de fila e letras/i,
+    });
+    fireEvent.click(theaterBtn);
+
+    expect(screen.queryByTestId("queue-view-mock")).not.toBeInTheDocument();
+
+    const lyricsBtn = screen.getByTitle(/Abrir Letras/i);
+    fireEvent.click(lyricsBtn);
+
+    expect(setNowPlayingTabMock).toHaveBeenCalledWith("lyrics");
+    expect(screen.getByTestId("queue-view-mock")).toBeInTheDocument();
+  });
+
+  it("reproduz o videoId da contraparte oficial (OMV) quando activeVideoId difere da faixa de álbum (ATV)", async () => {
+    mockMediaMode = "video";
+    mockActiveVideoId = "omv_official_clip";
+    fetchStreamInfoCachedMock.mockResolvedValue({
+      video_id: "omv_official_clip",
+      title: mockTrack.title,
+      artist: mockTrack.artist,
+      stream_url: "https://example.googlevideo.com/omv_audio",
+      video_stream_url: "https://example.googlevideo.com/omv_official.mp4",
+      video_width: 1280,
+      video_height: 720,
+    });
+
+    render(<NowPlayingDrawer />);
+
+    await waitFor(() => {
+      expect(fetchStreamInfoCachedMock).toHaveBeenCalledWith("omv_official_clip", 4500);
+      const videoEl = document.querySelector("video") as HTMLVideoElement | null;
+      expect(videoEl?.getAttribute("src")).toBe("https://example.googlevideo.com/omv_official.mp4");
+    });
+  });
+
+  it("exibe capa com botão Play em vez de retângulo preto quando IFrame está pausado antes do primeiro frame", async () => {
+    fetchStreamInfoCachedMock.mockResolvedValue({
+      video_id: mockTrack.id,
+      title: mockTrack.title,
+      artist: mockTrack.artist,
+      stream_url: "https://example.googlevideo.com/audio",
+      video_stream_url: null,
+    });
+
+    const togglePlayMock = vi.fn();
+    let capturedOnReady: (() => void) | undefined;
+    window.YT = {
+      Player: vi.fn(function (_el: string, opts: { events?: { onReady?: () => void } }) {
+        capturedOnReady = opts.events?.onReady;
+        return {
+          mute: vi.fn(),
+          unMute: vi.fn(),
+          playVideo: vi.fn(),
+          pauseVideo: vi.fn(),
+          stopVideo: vi.fn(),
+          seekTo: vi.fn(),
+          getCurrentTime: vi.fn(() => 4),
+          getDuration: vi.fn(() => 156),
+          getPlayerState: vi.fn(() => 2),
+          setVolume: vi.fn(),
+          loadVideoById: vi.fn(),
+          destroy: vi.fn(),
+        };
+      }),
+    } as unknown as typeof window.YT;
+
+    render(
+      <NowPlayingVideo
+        track={mockTrack}
+        isActive={true}
+        isPlaying={false}
+        getExactPlaybackTime={() => 4}
+        subscribePlaybackSync={subscribePlaybackSyncMock}
+        onTogglePlayPause={togglePlayMock}
+      />
+    );
+
+    await waitFor(() => {
+      expect(capturedOnReady).toBeDefined();
+    });
+
+    act(() => {
+      capturedOnReady?.();
+    });
+
+    expect(screen.getByTestId("video-paused-poster")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Reproduzir vídeo de Mesmerizer/i }));
+    expect(togglePlayMock).toHaveBeenCalledTimes(1);
   });
 });

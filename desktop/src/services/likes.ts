@@ -53,6 +53,10 @@ export const LikesService = {
     return currentLikedIds.has(videoId);
   },
 
+  getAllLikedIds(): string[] {
+    return Array.from(currentLikedIds);
+  },
+
   async toggleLike(track: Track): Promise<boolean> {
     if (!track || !track.id) return false;
     const videoId = track.id;

@@ -156,6 +156,7 @@ export interface AppSettings {
   isAutoplayRadio: boolean;
   normalizeVolume: boolean;
   playlistEnqueueMode: PlaylistEnqueueMode;
+  audioOutputDeviceId: string; // "" = padrão do sistema
 
   // Aba 2: Aparência & Efeitos Visuais (Item 3.2: Temas de Cores)
   accentTheme: AccentTheme;
@@ -163,6 +164,7 @@ export interface AppSettings {
   motionCoverEnabled: boolean;
   visualizerStyle: VisualizerStyle;
   reducedMotion: boolean;
+  romajiLyricsEnabled: boolean;
 
   // Aba 4: Sistema & Janela
   closeAction: CloseAction;
@@ -173,11 +175,13 @@ export const DEFAULT_SETTINGS: AppSettings = {
   isAutoplayRadio: true,
   normalizeVolume: false,
   playlistEnqueueMode: "replace",
+  audioOutputDeviceId: "",
   accentTheme: "ruby",
   auroraGlowIntensity: 80,
   motionCoverEnabled: true,
   visualizerStyle: "bars",
   reducedMotion: false,
+  romajiLyricsEnabled: false,
   closeAction: "tray",
 };
 
