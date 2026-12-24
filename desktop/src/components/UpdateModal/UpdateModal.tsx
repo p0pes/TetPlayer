@@ -75,7 +75,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
         }
         backdropMouseDownRef.current = false;
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      className={`fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
     >
       <div
         onClick={(e) => e.stopPropagation()}

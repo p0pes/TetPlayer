@@ -1,4 +1,4 @@
-# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.4.0)
+# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.5.0)
 
 > **Escopo do Documento:** Planejamento estratégico de produto, pesquisa comparativa de mercado (Plexamp, Cider 2, Roon, Namida, Foobar2000, Pear Desktop / `th-ch/youtube-music`, Spotify e Apple Music), propostas de identidade visual exclusiva, inovações de áudio DSP via Web Audio API e histórico consolidado de engenharia do **TetPlayer Desktop** (Tauri v2 + Rust + React 19 + TypeScript + Tailwind CSS).
 
@@ -16,12 +16,12 @@
    - [Eixo 5: Curadoria, Biblioteca & Playlists Inteligentes](#eixo-5-curadoria-biblioteca--playlists-inteligentes)
    - [Eixo 6: Ecossistema, Integrações Sociais & Modo Offline](#eixo-6-ecossistema-integrações-sociais--modo-offline)
 4. [Matriz de Priorização (Impacto × Esforço) & Roadmap Visual](#4-matriz-de-priorização-impacto--esforço--roadmap-visual)
-5. [Histórico Consolidado: 73 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-73-funcionalidades-e-otimizações-concluídas)
+5. [Histórico Consolidado: 76 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-76-funcionalidades-e-otimizações-concluídas)
 6. [Plano Diretor de Minimalismo, Despoluição Visual & Redução de Cliques (*Clean UI/UX Overhaul*)](#6-plano-diretor-de-minimalismo-despoluição-visual--redução-de-cliques-clean-uiux-overhaul)
 
 ---
 
-## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.4.0)
+## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.5.0)
 
 O TetPlayer Desktop evoluiu de um cliente leve para uma plataforma multimídia desktop madura, combinando a leveza nativa do **Tauri v2 + Rust** com uma interface **React 19** otimizada para monitores de alta taxa de atualização (**144 FPS**).
 
@@ -111,6 +111,16 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
+#### 1.4 *True Unbiased Smart Shuffle* (Fisher-Yates + Espalhamento Anti-Cluster de Artista)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `playerReducer.ts`, `PlayerContext.tsx`, `settings.ts` e `SettingsModal.tsx`; validado em `playerReducer.test.ts` e `settings.test.ts`)*
+* **Prioridade:** `[Alta]` | **Impacto:** `[Alto para Playlists Grandes]` | **Esforço:** `[Baixo]`
+* **Origem / Evidência:** Extensão *Shuffle+* do *Spicetify Marketplace* e queixa recorrente em `r/YoutubeMusic` e `r/truespotify` (2025/2026) contra algoritmos de embaralhamento repetitivos que agrupam o mesmo artista em sequência.
+* **Arquivos Relacionados:** [`playerReducer.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/playerReducer.ts), [`PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx), [`settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts) e [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx)
+* **Descrição:**
+  Implementado `smartShuffleTracks` + `normalizeArtistKey` em [`playerReducer.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/playerReducer.ts) combinando permutação Fisher-Yates imparcial, posicionamento estratificado com passe anti-adjacência por artista principal (incluindo normalização de `feat./part.`) e penalidade em janela móvel de 60 minutos em memória para faixas recém-ouvidas, controlado pelo toggle **Smart Shuffle** em *Configurações > Áudio & Reprodução*.
+
+---
+
 ### Eixo 2: Identidade Visual Única, Temas & Estética Imersiva
 
 #### 2.1 Tema "Camaleão Dinâmico" (*Chameleon Dynamic Accent*)
@@ -130,13 +140,13 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-#### 2.3 Modo Vitrola / Vinil Giratório na Gaveta (*Turntable Vinyl Showcase*)
-* **Status:** `[Em Aberto / Identidade Visual Única]` 💡
-* **Impacto:** `[Alto / Charme Visual]` | **Esforço:** `[Médio]`
+#### 2.3 Modo Vinil Imersivo em Tela Inteira (*Minimalist 2D Turntable Stage*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `VinylStage.tsx`, `NowPlayingDrawer.tsx`, `MotionCover.tsx`, `App.tsx` e `lib.rs`)*
+* **Impacto:** `[Muito Alto / Modo Ambiente & Charme Visual]` | **Esforço:** `[Médio]`
 * **Descrição Conceitual:**
-  Expandir o alternador do [`MotionCover.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/MotionCover.tsx) na gaveta de reprodução para 3 modos: **`[Estática]`**, **`[Motion 3D]`** e **`[Vinil]`**.
-  - No modo **Vinil**, a capa do álbum se transforma no selo central de um disco de vinil negro translúcido (ou colorido pela paleta da capa) com sulcos especulares concêntricos em CSS, girando suavemente a 33⅓ RPM enquanto `isPlaying === true`.
-  - Ao pausar a música, o disco desacelera organicamente com inércia física até parar, acompanhado de um braço minimalista estilizado que repousa ou recolhe.
+  Promovido para 3ª opção de topo em [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx): **`[ Música | Vídeo | Vinil ]`** (mantendo a capa do modo Música 100% limpa em [`MotionCover.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/MotionCover.tsx)).
+  - Ocupa **100% da janela** sem painel de letras/fila e sem `PlayerBar` inferior, com estética neo-esqueumórfica minimalista 2D (inspirada em Dieter Rams / Braun SK4 e Teenage Engineering Dark, zero 3D/WebGL).
+  - Em [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx): disco LP com inércia física *spin-up/spin-down* em `rAF` (0% CPU quando parado), clique no disco para Play/Pause, arrasto angular para *scrub* tátil, braço vetorial `VinylTonearm` avançando gradualmente pelos sulcos conforme o progresso real da faixa (isolado de re-renders de 80ms), visor OLED recuado + teclas mecânicas táteis embutidas no gabinete, Tela Cheia nativa (`F11` / `set_window_fullscreen`) e *auto-hide HUD* após 4s de inatividade.
 
 ---
 
@@ -158,6 +168,26 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
   Expandir o reprodutor de vídeo cinema já entregue em [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx) e [`NowPlayingVideo.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingVideo.tsx) *(que já conta com largura total sobre a `Sidebar`, proporção YouTube Music Web, Modo Teatro, Aspect Ratio Dinâmico sem tarjas pretas e vínculo automático Música ATV ↔ Videoclipe Oficial OMV)* com:
   - **Seletor de Qualidade de Vídeo:** Permitir escolher resolução máxima (480p / 720p / 1080p) em `SettingsModal`.
   - **Picture-in-Picture & Tela Cheia Dedicada:** Acionar Picture-in-Picture nativo (`requestPictureInPicture()`) para continuar assistindo fora da gaveta e botão de tela cheia com auto-hide HUD no hover.
+
+---
+
+#### 2.6 *Ambient Sidebar & Edge Glow* (Banho de Luz Dinâmico nas Bordas do App)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `index.css`, `Sidebar.tsx`, `PlayerBar.tsx` e `settings.ts`; validado em `Sidebar.test.tsx` e `settings.test.ts`)*
+* **Prioridade:** `[Média]` | **Impacto:** `[Alto / Coesão Visual]` | **Esforço:** `[Baixo]`
+* **Origem / Evidência:** Tendência visual mais elogiada nos temas *Starry Night*, *Bloom* e *Dribbblish Dynamic* do *Spicetify Marketplace* e no *Plexamp* (2025/2026).
+* **Arquivos Relacionados:** [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`PlayerBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/PlayerBar.tsx), [`index.css`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css) e [`settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts)
+* **Descrição:**
+  Implementado 100% em CSS puro (`ambient-sidebar-glow`, `ambient-sidebar-edge`, `ambient-playerbar-glow`, `ambient-playerbar-edge`) escalado por `--aurora-glow-multiplier` (0% CPU extra, sem `overflow-hidden` na `<footer>` para não clipar popovers e com `display: none` automático via `data-aurora-zero="true"` quando a intensidade está em 0%).
+
+---
+
+#### 2.7 Modos de Densidade de Interface (*Compact Audiophile* vs. *Cozy Lounge*)
+* **Status:** `[Em Aberto]` 💡
+* **Prioridade:** `[Média]` | **Impacto:** `[Médio / Alto para Coleções Grandes]` | **Esforço:** `[Baixo / Médio]`
+* **Origem / Evidência:** Diferencial central do *Fooyin* (sucessor moderno do Foobar2000), *Tauon Music Box* e temas *Sleek* / *Comfy* do *Spicetify*.
+* **Arquivos Relacionados:** [`VirtualizedTrackList.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/VirtualizedTrackList.tsx), [`TrackRow.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/TrackRow.tsx) e [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx)
+* **Descrição:**
+  Permitir alternar em *Configurações > Aparência* entre **Padrão (Equilibrado)**, **Compacto (Audiófilo)** — linhas de `42px` exibindo até 40% mais músicas na tela sem rolar — e **Confortável (Lounge)** — cards e capas maiores para monitores 1440p/4K.
 
 ---
 
@@ -200,6 +230,16 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 * **Arquivos Relacionados:** [`LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx) e [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx)
 * **Descrição:**
   Reaproveitar o gerador Canvas PNG já consolidado no `StatsShareModal` para permitir selecionar 1 a 4 versos na `LyricsView` e exportar ou copiar para a área de transferência um card minimalista com a capa, tipografia limpa e gradiente da paleta Aurora da faixa.
+
+---
+
+#### 3.5 Cobertura Automática Extra de Letras Sincronizadas (*KuGou LRC/KRC, Paralelismo `tokio::join!` & Cache SQLite*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `ytm.rs` e `lib.rs`)*
+* **Prioridade:** `[Média]` | **Impacto:** `[Alto para Faixas Indie / Doujin / Vocaloid / Global]` | **Esforço:** `[Médio]`
+* **Origem / Evidência:** Estratégia multi-provedor usada por *Spicy Lyrics*, *Lyricify* e *Foobar2000 ESLyric* para máxima cobertura sincronizada sem exigir nenhum ajuste manual do usuário.
+* **Arquivos Relacionados:** [`ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs) e [`lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs)
+* **Descrição:**
+  Pipeline automático em 4 fontes no backend Rust com **KuGou Music (`lyrics.kugou.com` LRC Base64 + decoder `.krc` XOR/Zlib nativo sem crates extras)**, execução paralela via `tokio::join!` (LRCLIB + YTM Timed na Fase 1; NetEase + KuGou na Fase 2) e cache persistente no SQLite (`tetplayer_lyrics_v2_{video_id}`) — entregando abertura em 0ms nas próximas reproduções e **zero intervenção manual** do ouvinte.
 
 ---
 
@@ -259,6 +299,16 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
+#### 4.7 *Moment Bookmarks* (Marcadores de Drops, Solos e Refrões Favoritos na Waveform)
+* **Status:** `[Em Aberto]` 💡
+* **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Médio / Charme Único]` | **Esforço:** `[Baixo]`
+* **Origem / Evidência:** Extensão *Bookmark* do *Spicetify Marketplace* e marcadores temporais do *SoundCloud* / *Plexamp*.
+* **Arquivos Relacionados:** [`TimelineScrubber.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/TimelineScrubber.tsx) e [`stats.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/stats.rs)
+* **Descrição:**
+  Atalho rápido (`B` ou clique com botão direito no `TimelineScrubber`) para marcar um segundo favorito de uma música (ex.: *"Drop 1:42"*, *"Solo de guitarra"*), exibindo um pequeno diamante luminoso sobre a barra de progresso para pular direto àquele momento em 1 clique.
+
+---
+
 ### Eixo 5: Curadoria, Biblioteca & Playlists Inteligentes
 
 #### 5.1 Curtir / Descurtir Músicas Sincronizado com o YouTube Music (`like/like` & `like/removelike`)
@@ -309,15 +359,24 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
+#### 5.6 Modo "100% Música" (*Filtro Anti-Podcast, Anti-Shorts & Compilações Longas*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `ytm.rs`, `lib.rs`, `musicFilter.ts`, `PlayerContext.tsx`, `settings.ts` e `SettingsModal.tsx`; validado em `musicFilter.test.ts` e `cargo test`)*
+* **Prioridade:** `[Média / Alta]` | **Impacto:** `[Alto para Pureza do Catálogo]` | **Esforço:** `[Baixo]`
+* **Origem / Evidência:** Uma das reclamações mais votadas de 2025/2026 em `r/YoutubeMusic` sobre a mistura de episódios de podcast, lives de 2 horas e vídeos curtos nas recomendações e rádios.
+* **Arquivos Relacionados:** [`ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`musicFilter.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/musicFilter.ts), [`PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx) e [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx)
+* **Descrição:**
+  Toggle opt-in (`pureMusicMode`) em *Configurações > Áudio & Reprodução* filtrando na camada Rust (`get_radio_tracks` / `get_quick_tracks`) e em defesa em profundidade no frontend (`filterPureMusicTracks`) itens fora da janela musical (`< 45s` ou `> 15 min`), podcasts, `#shorts`, lives e compilações longas, preservando faixas sem duração informada.
+
+---
+
 ### Eixo 6: Ecossistema, Integrações Sociais & Modo Offline
 
 #### 6.1 Integração Nativa com Discord Rich Presence (Discord RPC via Rust)
-* **Status:** `[Em Aberto / Alta Prioridade]` 💡
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `discord.rs`, `discordRpc.ts`, `PlayerContext.tsx` e `SettingsModal.tsx`)*
 * **Impacto:** `[Muito Alto para Engajamento Social]` | **Esforço:** `[Baixo / Médio]`
 * **Arquitetura Técnica:**
-  - Integração via IPC nomeado (`\\.\pipe\discord-ipc-0`) em Rust sem dependências pesadas.
-  - Exibe no perfil do Discord: título da música, artista, capa do álbum em alta resolução, barra de progresso em tempo real (pausando quando o player está pausado) e botão *"Ouvir no YouTube Music"*.
-  - Toggle de ativação/desativação em *Configurações > Sistema*.
+  - Cliente IPC nativo em Rust (`\\.\pipe\discord-ipc-0..9`) em worker thread dedicada sob demanda (`0%` CPU ocioso, zero crates extras), publicando atividade `type: 2` (*Ouvindo / Listening*) com título, artista, capa em alta resolução (com fallback automático para `i.ytimg.com` caso a URL `lh3` exceda 256 bytes), barra de progresso em tempo real (pausando ao pausar) e botão *"Ouvir no YouTube Music"*.
+  - Toggle de ativação/desativação + campo opcional para *Client ID Personalizado* em *Configurações > Sistema*.
 
 ---
 
@@ -385,19 +444,28 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
+#### 6.9 *Retrospectiva Musical Instantânea & Conquistas Locais* (*Offline Wrapped & Listening Milestones*)
+* **Status:** `[Em Aberto]` 💡
+* **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Alto / Valor Emocional & Visual]` | **Esforço:** `[Baixo / Médio]`
+* **Origem / Evidência:** Popularidade anual do *Spotify Wrapped* / *YouTube Music Recap*, mas disponível a qualquer dia do ano sem esperar dezembro, usando dados 100% locais (como nas extensões *Stats* do Spicetify e *ListenBrainz*).
+* **Arquivos Relacionados:** [`StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx) e [`stats.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/stats.rs)
+* **Descrição:**
+  Expandir a aba `Estatísticas` com um modo carrossel estilo *Stories / Recap* (horário favorito do dia, sequência de dias ouvindo música, descoberta do mês e insígnias por artista como *"Top Fã: 100 plays"*) exportável em PNG pelo `StatsShareModal`.
+
+---
+
 ## 4. Matriz de Priorização (Impacto × Esforço) & Roadmap Visual *(Apenas Itens Ainda em Aberto)*
 
 | Prioridade | ID | Sugestão | Impacto | Esforço | Versão Alvo |
 | :---: | :---: | :--- | :---: | :---: | :---: |
-| ⚡ **P1** | **1.1** | Equalizador 10 Bandas + Efeitos DSP (*Slowed+Reverb / Nightcore*) | Alto | Médio | `v2.4.0` |
-| ⚡ **P1** | **6.1** | Integração Discord Rich Presence (Discord RPC nativo em Rust) | Muito Alto | Baixo/Médio | `v2.4.0` |
-| ⚡ **P1** | **3.2** | Tradução Bilíngue PT-BR nas Letras *(Romaji/Hangul offline já concluído ✅)* | Alto | Médio | `v2.4.0` |
+| ⚡ **P1** | **1.1** | Equalizador 10 Bandas + Efeitos DSP (*Slowed+Reverb / Nightcore*) | Alto | Médio | `v2.5.0` |
+| ⚡ **P1** | **3.2** | Tradução Bilíngue PT-BR nas Letras *(Romaji/Hangul 5 camadas + 4 fontes LRC já concluídos ✅)* | Alto | Médio | `v2.5.0` |
 | 🌟 **P2** | **1.2** | Insígnia de Caminho de Sinal Audiófilo (*Signal Path Badge*) | Médio | Baixo | `v2.5.0` |
-| 🌟 **P2** | **2.2 / 2.3** | Modo OLED Abyss (`#000`) & Modo Vitrola (Vinil 33⅓ RPM) | Alto | Baixo/Médio | `v2.5.0` |
+| 🌟 **P2** | **2.2 / 2.7** | Modo OLED Abyss (`#000`) & Modos de Densidade (*Compact/Cozy*) | Alto | Baixo/Médio | `v2.5.0` |
 | 🌟 **P2** | **2.4 / 2.5** | Tela Cheia Imersiva (`F11`), Seletor de Qualidade de Vídeo & PiP | Alto | Baixo/Médio | `v2.5.0` |
 | 🌟 **P2** | **3.1 / 3.4** | Desktop Karaoke Overlay (Click-Through) & Lyric Quote Share Cards | Muito Alto | Baixo/Médio | `v2.5.0` |
 | 🌟 **P2** | **5.2 / 5.4** | Smart Mixes Locais SQLite & Blacklist da Rádio Contínua | Alto | Baixo/Médio | `v2.5.0` |
-| 🔮 **P3** | **4.6 / 6.3–6.8** | Cheatsheet `?`/Vim, SponsorBlock, Last.fm, API Stream Deck/OBS, Importador CSV, Auto-Cache LRU & Backup JSON | Médio/Alto | Médio | `v2.6.0+` |
+| 🔮 **P3** | **4.6 / 4.7 / 6.3–6.9** | Cheatsheet `?`, *Moment Bookmarks*, SponsorBlock, Last.fm, API OBS, Importador CSV, Auto-Cache LRU & *Recap* | Médio/Alto | Médio | `v2.6.0+` |
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
@@ -426,7 +494,7 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-## 5. Histórico Consolidado: 73 Funcionalidades e Otimizações Concluídas
+## 5. Histórico Consolidado: 79 Funcionalidades e Otimizações Concluídas
 
 > [!NOTE]
 > Todos os **72 itens** listados abaixo foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
@@ -848,13 +916,27 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 * **Localização:** [`desktop/src-tauri/Cargo.toml`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/Cargo.toml), [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/romaji.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/romaji.ts) e [`desktop/src/components/LyricsView/LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx).
 * **Implementação Concluída:** Analisador morfológico Viterbi offline em Rust (`lindera` v7.4.2 + `embed-ipadic` com inicialização preguiçosa `OnceLock` e `spawn_blocking`), convertendo Kanji contextual, conjugações verbais, *sokuon* entre tokens, partículas (`は→wa`, `へ→e`, `を→o`) e Hangul coreano para Romaji em ~1ms sem rede, com cache em 2 camadas (LRU memória + SQLite) e toggle **`[あ→A Romaji]`** persistente em `LyricsView`.
 
-#### 73. Letras Ampliadas, Modo Foco Karaokê, Motor Multi-Fonte Sincronizado & Sincronia Estimada com Calibração em 1 Clique
+#### 73. Letras Ampliadas, Modo Foco Karaokê, Transição Fluida sem "Pop" & Motor Multi-Fonte Sincronizado
 * **Status:** `[Implementado e Validado]` ✅
-* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/estimatedLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/estimatedLyrics.ts), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts), [`desktop/src/hooks/useLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useLyrics.ts), [`desktop/src/components/LyricsView/LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx) e [`desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx).
+* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts), [`desktop/src/hooks/useLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useLyrics.ts), [`desktop/src/components/LyricsView/LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx) e [`desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx).
 * **Implementação Concluída:**
-  - **Tipografia & Layout:** Escala de fonte ampliada em `LyricsView` com seletor rápido persistente **`A−` / `A+`** (`sm` / `md` / `lg` / `xl`), proporção inteligente da gaveta (`52–56%` no modo Música; `440–580px` no modo Vídeo) e **Modo Foco nas Letras** (`Maximize2` / `Minimize2`) expandindo as letras para 100% centralizado (`max-w-4xl`, 0% CPU no palco esquerdo).
-  - **Motor Multi-Fonte de Letras Sincronizadas (Rust):** Normalização inteligente com candidatos bilíngues (`build_title_candidates` removendo `(part. ...)`, `(feat. ...)` e colchetes), ranking LRCLIB com duração e prioridade para `syncedLyrics`, **YouTube Music Timed Lyrics** (`ANDROID_MUSIC` → `MPLYt_...` → `timedLyricsData`) e fallback **NetEase Cloud Music LRC**.
-  - **Sincronia Estimada & Calibração em 1 Clique:** Motor ponderado por densidade silábica (CJK/Kana vs. Latino) e pausas de estrofe (`estimatedLyrics.ts`) para faixas sem timestamps oficiais, permitindo clicar no verso cantado no momento para ancorar e re-interpolar o restante da faixa, ajuste fino `−1s` / `+1s`, persistência por faixa no `localStorage` e toggle rápido **`Sincronia estimada`** ↔ **`Texto fixo`**.
+  - **Tipografia, Transição Suave & Layout:** Escala de fonte ampliada e uniforme entre linhas em `LyricsView` (eliminando salto de tamanho/`pop` ao trocar de verso, com indicador lateral luminoso + deslize horizontal 100% GPU e rolagem contínua `kineticEaseOut` sem overshoot), seletor rápido persistente **`A−` / `A+`** (`sm` / `md` / `lg` / `xl`), proporção inteligente da gaveta (`52–56%` no modo Música; `440–580px` no modo Vídeo) e **Modo Foco nas Letras** (`Maximize2` / `Minimize2`). Faixas sem timestamps oficiais exibem diretamente texto limpo e amplo para leitura rápida, sem controles manuais intrusivos.
+  - **Motor Multi-Fonte de Letras Sincronizadas (Rust):** Normalização inteligente com candidatos bilíngues (`build_title_candidates`), ranking estrito LRCLIB com duração e validação de título/artista, **YouTube Music Timed Lyrics** (`ANDROID_MUSIC` → `MPLYt_...` → `timedLyricsData`) e fallback **NetEase Cloud Music LRC** com cross-check de idioma.
+
+#### 74. Integração Nativa com Discord Rich Presence via Rust IPC (Item 6.1)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/discord.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/discord.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/discordRpc.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/discordRpc.ts), [`desktop/src/context/PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts) e [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx).
+* **Implementação Concluída:** Cliente IPC binário nativo em Rust (`\\.\pipe\discord-ipc-0..9`, 0 crates extras, worker thread dedicada dormindo em canal `mpsc`), exibindo status `Listening` (`type: 2`) com faixa, artista, capa (com fallback automático para `i.ytimg.com` em URLs `> 256` bytes), barra de progresso sincronizada a seeks/play/pause e botão *"Ouvir no YouTube Music"*, configurável em *Configurações > Sistema*.
+
+#### 75. Modo Vinil Imersivo 2D em Tela Inteira, Tela Cheia Nativa & Auto-Hide HUD (Item 2.3)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx), [`desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx), [`desktop/src/components/NowPlayingDrawer/MotionCover.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/MotionCover.tsx), [`desktop/src/App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx) e [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs).
+* **Implementação Concluída:** Removidos os botões sobrepostos da capa em `MotionCover` e promovido **`Vinil`** ao alternador superior `[ Música | Vídeo | Vinil ]`, abrindo o palco `VinylStage` em 100% da janela sem letras/fila e sem `PlayerBar`, com estética neo-esqueumórfica minimalista 2D (estilo Dieter Rams/Braun & Teenage Engineering), inércia física *spin-up/spin-down* em `rAF`, scrub circular por arrasto no disco, braço `VinylTonearm` proporcional ao progresso real, teclas táteis e volume integrados ao gabinete, Tela Cheia nativa (`F11`) e *auto-hide HUD* após 4s.
+
+#### 76. Provedor Automático KuGou LRC/KRC, Busca Paralela `tokio::join!` & Cache SQLite de Letras Sincronizadas (Item 3.5)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs) e [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs).
+* **Implementação Concluída:** Adicionado 4º provedor automático de letras sincronizadas (**KuGou Music** LRC Base64 + decoder nativo `.krc` XOR 16 bytes + `ZlibDecoder` com teto de 2 MiB e cross-check de Kana), orquestração paralela em 2 fases via `tokio::join!` (LRCLIB + YTM Timed na Fase 1; NetEase + KuGou na Fase 2) e cache persistente no SQLite (`tetplayer_lyrics_v2_{video_id}`) para reabertura instantânea em 0ms.
 
 
 ---

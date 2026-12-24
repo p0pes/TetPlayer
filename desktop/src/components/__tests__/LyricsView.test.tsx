@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { LyricsView } from "../LyricsView/LyricsView";
 import { clearLyricsCache } from "../../hooks/useLyrics";
 import { SettingsService } from "../../services/settings";
-import { Track } from "../../types";
+import { Track, VideoCounterpartInfo } from "../../types";
 
 const invokeMock = vi.fn();
 
@@ -20,16 +20,19 @@ const mockTrack: Track = {
 
 let mockCurrentTime = 18.4;
 let mockDuration = 135;
+let mockActiveVideoId: string | null = mockTrack.id;
+let mockCounterpart: VideoCounterpartInfo | null = null;
 const handleSeekToMock = vi.fn();
 
 vi.mock("../../context/PlayerContext", () => ({
   usePlayer: () => ({
     currentTrack: mockTrack,
+    activeVideoId: mockActiveVideoId,
+    currentTrackCounterpart: mockCounterpart,
     isNowPlayingOpen: true,
     nowPlayingTab: "lyrics",
     showLyrics: true,
     handleSeekTo: handleSeekToMock,
-    getExactPlaybackTime: () => mockCurrentTime,
   }),
   usePlaybackProgress: () => ({
     currentTime: mockCurrentTime,
@@ -38,7 +41,7 @@ vi.mock("../../context/PlayerContext", () => ({
   }),
 }));
 
-describe("LyricsView — Tipografia A-/A+, Sincronia Estimada e Calibração em 1 Clique", () => {
+describe("LyricsView — Tipografia A-/A+, Transição Suave e Texto Limpo sem Sync Manual", () => {
   beforeEach(() => {
     localStorage.clear();
     clearLyricsCache();
@@ -47,9 +50,11 @@ describe("LyricsView — Tipografia A-/A+, Sincronia Estimada e Calibração em 
     handleSeekToMock.mockClear();
     mockCurrentTime = 18.4;
     mockDuration = 135;
+    mockActiveVideoId = mockTrack.id;
+    mockCounterpart = null;
   });
 
-  it("ativa sincronia estimada para letra sem timestamps, calibra verso em 1 clique e alterna para texto fixo", async () => {
+  it("exibe letra sem timestamps diretamente em texto limpo para leitura rápida, sem controles manuais de sincronia", async () => {
     invokeMock.mockResolvedValueOnce({
       synced: null,
       plain: "Verso um\nVerso dois\n\nVerso três\nVerso quatro",
@@ -60,37 +65,16 @@ describe("LyricsView — Tipografia A-/A+, Sincronia Estimada e Calibração em 
 
     await waitFor(() => {
       expect(screen.getByText("Verso um")).toBeInTheDocument();
+      expect(screen.getByText("Verso quatro")).toBeInTheDocument();
     });
 
-    // Sincronia estimada ativa por padrão
-    const syncToggle = screen.getByRole("button", { name: /Sincronia estimada/i });
-    expect(syncToggle).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByText(/Fonte: YouTube Music · Sincronia estimada/i)).toBeInTheDocument();
+    expect(screen.getByText("Fonte: YouTube Music")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Sincronia estimada/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Adiantar letra/i })).not.toBeInTheDocument();
 
-    // Calibração em 1 clique no "Verso três" trava o verso no tempo atual sem acionar seek de áudio
+    // Clicar em texto simples não aciona seek
     fireEvent.click(screen.getByText("Verso três"));
     expect(handleSeekToMock).not.toHaveBeenCalled();
-    expect(
-      screen.getByText(/Sincronizado neste verso — restante reajustado/i)
-    ).toBeInTheDocument();
-
-    // Ajuste fino +1s (2 cliques -> +2s) aparece e exibe deslocamento acumulado
-    const delayBtn = screen.getByRole("button", { name: /Atrasar letra em 1 segundo/i });
-    fireEvent.click(delayBtn);
-    fireEvent.click(delayBtn);
-    expect(screen.getByText("+2s")).toBeInTheDocument();
-
-    // Restaurar calibração
-    fireEvent.click(screen.getByRole("button", { name: /Restaurar sincronia estimada padrão/i }));
-    expect(screen.queryByText("+2s")).not.toBeInTheDocument();
-
-    // Alternar para Texto fixo
-    fireEvent.click(syncToggle);
-    expect(SettingsService.getSetting("estimatedLyricsSyncEnabled")).toBe(false);
-    expect(screen.getByRole("button", { name: /Texto fixo/i })).toHaveAttribute(
-      "aria-pressed",
-      "false"
-    );
   });
 
   it("permite ajustar o tamanho da fonte A- / A+ com persistência em SettingsService", async () => {
@@ -140,5 +124,48 @@ describe("LyricsView — Tipografia A-/A+, Sincronia Estimada e Calibração em 
 
     fireEvent.click(screen.getByText("Segunda linha"));
     expect(handleSeekToMock).toHaveBeenCalledWith(25);
+  });
+
+  it("traduz timestamp OMV <-> ATV no modo Vídeo com intro cinematográfica mantendo letra e clique sincronizados", async () => {
+    mockActiveVideoId = "omv_clip_with_intro";
+    mockCurrentTime = 24; // 24s no OMV = 12s na ATV (intro de 12s)
+    mockCounterpart = {
+      source_video_id: mockTrack.id,
+      audio_video_id: mockTrack.id,
+      music_video_id: "omv_clip_with_intro",
+      has_distinct_counterpart: true,
+      source_type: "atv",
+      resolution_source: "next_counterpart",
+      audio_duration_seconds: 135,
+      video_duration_seconds: 147,
+      segments: [
+        {
+          audio_start_ms: 0,
+          video_start_ms: 12000,
+          duration_ms: 135000,
+        },
+      ],
+    };
+
+    invokeMock.mockResolvedValueOnce({
+      synced: "[00:10.50]Primeira linha\n[00:20.00]Segunda linha\n[00:25.00]Terceira linha",
+      plain: "Primeira linha\nSegunda linha\nTerceira linha",
+      source: "LRCLIB",
+    });
+
+    render(<LyricsView isVideoMode={true} />);
+
+    await waitFor(() => {
+      const firstRow = screen.getByText("Primeira linha").closest("[data-lyric-time]");
+      const secondRow = screen.getByText("Segunda linha").closest("[data-lyric-time]");
+      expect(firstRow?.classList.contains("text-white")).toBe(true);
+      expect(firstRow?.classList.contains("translate-x-2")).toBe(true);
+      expect(secondRow?.classList.contains("text-white")).toBe(false);
+      expect(secondRow?.classList.contains("translate-x-0")).toBe(true);
+    });
+
+    // Clicar na Terceira linha (25s ATV) deve fazer seek para 37s no OMV (25 + 12)
+    fireEvent.click(screen.getByText("Terceira linha"));
+    expect(handleSeekToMock).toHaveBeenCalledWith(37);
   });
 });

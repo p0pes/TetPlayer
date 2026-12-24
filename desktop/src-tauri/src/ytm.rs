@@ -1043,6 +1043,74 @@ pub async fn get_radio_tracks(session: &AuthSession, video_id: &str) -> Result<V
     Ok(tracks)
 }
 
+const PURE_MUSIC_MIN_DURATION_SECS: u64 = 45;
+const PURE_MUSIC_MAX_DURATION_SECS: u64 = 900; // 15 minutos
+
+/// Verifica se a faixa atende ao Modo "100% Música" (Item 5.6):
+/// filtra podcasts, Shorts (< 45s), lives/compilações longas (> 15 min) e termos não musicais.
+pub fn is_pure_music_track(track: &Track) -> bool {
+    if let Some(dur) = track.duration_seconds {
+        if dur > 0 && (dur > PURE_MUSIC_MAX_DURATION_SECS || dur < PURE_MUSIC_MIN_DURATION_SECS) {
+            return false;
+        }
+    }
+
+    let haystack = format!(
+        "{} {}",
+        track.title.to_lowercase(),
+        track.album.as_deref().unwrap_or("").to_lowercase()
+    );
+
+    const BLOCKED_PHRASES: &[&str] = &[
+        "#shorts",
+        "(shorts)",
+        "[shorts]",
+        "(short)",
+        "[short]",
+        "podcast",
+        "episódio",
+        "episodio",
+        "episode ",
+        "ep. ",
+        "ep #",
+        "cortes do ",
+        "cortes da ",
+        "cortes de ",
+        "1 hour",
+        "2 hours",
+        "3 hours",
+        "10 hours",
+        "1 hora",
+        "2 horas",
+        "3 horas",
+        "full album",
+        "álbum completo",
+        "album completo",
+        "full concert",
+        "show completo",
+        "playlist completa",
+        "non-stop mix",
+        "nonstop mix",
+        "megamix",
+        "24/7",
+        "study with me",
+        "audiobook",
+        "asmr",
+        "full interview",
+        "entrevista completa",
+        "reação:",
+        "reacao:",
+        "react:",
+    ];
+
+    !BLOCKED_PHRASES.iter().any(|p| haystack.contains(p))
+}
+
+/// Aplica o filtro "100% Música" (Item 5.6) em listas de recomendações ou Rádio Contínua.
+pub fn filter_pure_music_tracks(tracks: Vec<Track>) -> Vec<Track> {
+    tracks.into_iter().filter(is_pure_music_track).collect()
+}
+
 fn parse_length_text_seconds(text: &str) -> Option<u64> {
     let parts: Vec<&str> = text.trim().split(':').collect();
     match parts.as_slice() {
@@ -2850,6 +2918,306 @@ async fn fetch_netease_synced_lyrics(
     None
 }
 
+const KUGOU_KRC_XOR_KEY: [u8; 16] = [
+    0x40, 0x47, 0x61, 0x77, 0x5e, 0x32, 0x74, 0x47,
+    0x51, 0x36, 0x31, 0x2d, 0xce, 0xd2, 0x6e, 0x69,
+];
+const MAX_KRC_DECOMPRESSED_BYTES: u64 = 2 * 1024 * 1024;
+
+fn strip_inline_krc_word_tags(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut inside_angle = false;
+    for ch in text.chars() {
+        if ch == '<' {
+            inside_angle = true;
+            continue;
+        }
+        if ch == '>' && inside_angle {
+            inside_angle = false;
+            continue;
+        }
+        if !inside_angle {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Converte texto KRC descomprimido (`[start_ms,duration_ms]<offset,dur,0>texto`) para LRC padrão `[mm:ss.xx]texto`.
+pub fn convert_krc_text_to_lrc(krc_text: &str) -> Option<String> {
+    let mut lrc_lines: Vec<String> = Vec::new();
+
+    for raw_line in krc_text.lines() {
+        let trimmed = raw_line.trim().trim_start_matches('\u{feff}');
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        if let Some(rest_after_open) = trimmed.strip_prefix('[') {
+            if let Some(close_idx) = rest_after_open.find(']') {
+                let tag_body = &rest_after_open[..close_idx];
+                let lyric_body = &rest_after_open[close_idx + 1..];
+
+                // Formato KRC: [start_ms,duration_ms]
+                if let Some((start_str, _dur_str)) = tag_body.split_once(',') {
+                    if let Ok(start_ms) = start_str.trim().parse::<u64>() {
+                        let cleaned = strip_inline_krc_word_tags(lyric_body);
+                        lrc_lines.push(format!("{}{}", format_ms_to_lrc_tag(start_ms), cleaned));
+                        continue;
+                    }
+                }
+
+                // Caso já venha com tag LRC padrão [mm:ss.xx]
+                if tag_body.contains(':')
+                    && tag_body
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
+                {
+                    let cleaned = strip_inline_krc_word_tags(lyric_body);
+                    lrc_lines.push(format!("[{tag_body}]{cleaned}"));
+                }
+            }
+        }
+    }
+
+    let joined = lrc_lines.join("\n");
+    if has_valid_lrc_timestamps(&joined) {
+        Some(joined)
+    } else {
+        None
+    }
+}
+
+/// Decodifica um binário `.krc` do KuGou (`b"krc1"` + XOR 16 bytes + Zlib com teto de 2 MiB) em LRC padrão.
+pub fn decode_kugou_krc_to_lrc(raw_bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+
+    if raw_bytes.len() <= 4 || &raw_bytes[0..4] != b"krc1" {
+        return Err("Cabeçalho KRC inválido (esperado 'krc1')".to_string());
+    }
+
+    let encrypted = &raw_bytes[4..];
+    let mut decrypted = Vec::with_capacity(encrypted.len());
+    for (idx, &byte) in encrypted.iter().enumerate() {
+        decrypted.push(byte ^ KUGOU_KRC_XOR_KEY[idx % KUGOU_KRC_XOR_KEY.len()]);
+    }
+
+    let decoder = flate2::read::ZlibDecoder::new(decrypted.as_slice());
+    let mut limited = decoder.take(MAX_KRC_DECOMPRESSED_BYTES + 1);
+    let mut decompressed = Vec::new();
+    limited
+        .read_to_end(&mut decompressed)
+        .map_err(|e| format!("Falha ao descomprimir Zlib KRC: {e}"))?;
+
+    if decompressed.len() as u64 > MAX_KRC_DECOMPRESSED_BYTES {
+        return Err("Payload KRC descomprimido excedeu limite seguro de 2 MiB".to_string());
+    }
+
+    let krc_str = String::from_utf8(decompressed)
+        .map_err(|e| format!("Payload KRC não é UTF-8 válido: {e}"))?;
+
+    convert_krc_text_to_lrc(&krc_str)
+        .ok_or_else(|| "KRC decodificado não contém timestamps suficientes".to_string())
+}
+
+/// Provedor 4 — KuGou Music Lyrics (`lyrics.kugou.com`): busca e baixa LRC (ou KRC decodificado)
+/// com validação estrita de título, artista, duração (`<= 35s`) e cross-check de Kana contra YTM.
+async fn fetch_kugou_synced_lyrics(
+    candidates: &[String],
+    artist_name: &str,
+    duration_seconds: Option<f64>,
+    reference_plain: Option<&str>,
+) -> Option<LyricsData> {
+    use base64::{engine::general_purpose::STANDARD as BASE64_STD, Engine as _};
+
+    let client = &HTTP_CLIENT;
+    let timeout = std::time::Duration::from_secs(5);
+    let artist_clean = artist_name.trim();
+
+    let search_title = candidates
+        .iter()
+        .find(|c| contains_cjk_or_kana(c))
+        .or_else(|| candidates.first())?;
+
+    let keyword = if artist_clean.is_empty() {
+        search_title.clone()
+    } else {
+        format!("{artist_clean} - {search_title}")
+    };
+
+    let dur_ms_param = duration_seconds
+        .filter(|d| d.is_finite() && *d > 10.0)
+        .map(|d| format!("{}", (d * 1000.0).round() as u64))
+        .unwrap_or_else(|| "0".to_string());
+
+    let search_resp = client
+        .get("https://lyrics.kugou.com/search")
+        .timeout(timeout)
+        .query(&[
+            ("ver", "1"),
+            ("man", "yes"),
+            ("client", "pc"),
+            ("keyword", keyword.as_str()),
+            ("duration", dur_ms_param.as_str()),
+            ("hash", ""),
+        ])
+        .header(
+            USER_AGENT,
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+        )
+        .send()
+        .await
+        .ok()?;
+
+    if !search_resp.status().is_success() {
+        return None;
+    }
+
+    let search_json: Value = search_resp.json().await.ok()?;
+    let cand_arr = search_json.get("candidates").and_then(|c| c.as_array())?;
+
+    let mut ranked: Vec<(i32, String, String)> = Vec::new();
+
+    for cand in cand_arr {
+        let id = cand
+            .get("id")
+            .and_then(|v| {
+                v.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| v.as_u64().map(|n| n.to_string()))
+            })
+            .unwrap_or_default();
+        let accesskey = cand
+            .get("accesskey")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if id.is_empty() || accesskey.is_empty() {
+            continue;
+        }
+
+        let song_name = cand.get("song").and_then(|v| v.as_str()).unwrap_or("");
+        let Some(title_score) = score_title_match(song_name, candidates) else {
+            continue;
+        };
+
+        let mut score = title_score;
+        let mut artist_matched = false;
+        if !artist_clean.is_empty() {
+            let singer = cand.get("singer").and_then(|v| v.as_str()).unwrap_or("");
+            if artists_loosely_match(singer, artist_clean) {
+                score += 45;
+                artist_matched = true;
+            }
+        }
+
+        let mut duration_close = false;
+        if let (Some(target_dur), Some(cand_dur_ms)) = (
+            duration_seconds,
+            cand.get("duration").and_then(|d| d.as_f64()),
+        ) {
+            let cand_dur = cand_dur_ms / 1000.0;
+            if target_dur > 10.0 && cand_dur > 10.0 {
+                let diff = (target_dur - cand_dur).abs();
+                if diff <= 5.0 {
+                    score += 35;
+                    duration_close = true;
+                } else if diff <= 15.0 {
+                    score += 15;
+                    duration_close = true;
+                } else if diff > 35.0 {
+                    continue;
+                }
+            }
+        }
+
+        if !artist_clean.is_empty() && !artist_matched && !(title_score >= 70 && duration_close) {
+            continue;
+        }
+        if score >= 75 {
+            ranked.push((score, id, accesskey));
+        }
+    }
+
+    ranked.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let ref_has_jp = reference_plain
+        .map(|p| p.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF)))
+        .unwrap_or(false);
+
+    for (_, id, accesskey) in ranked.into_iter().take(2) {
+        // 1) Tenta LRC padrão em UTF-8 Base64; 2) Fallback para KRC comprimido/XOR
+        for fmt in ["lrc", "krc"] {
+            let Ok(dl_resp) = client
+                .get("https://lyrics.kugou.com/download")
+                .timeout(timeout)
+                .query(&[
+                    ("ver", "1"),
+                    ("client", "pc"),
+                    ("id", id.as_str()),
+                    ("accesskey", accesskey.as_str()),
+                    ("fmt", fmt),
+                    ("charset", "utf8"),
+                ])
+                .header(
+                    USER_AGENT,
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+                )
+                .send()
+                .await
+            else {
+                continue;
+            };
+
+            if !dl_resp.status().is_success() {
+                continue;
+            }
+
+            let Ok(dl_json) = dl_resp.json::<Value>().await else {
+                continue;
+            };
+            let Some(b64_content) = dl_json
+                .get("content")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+
+            let Ok(raw_bytes) = BASE64_STD.decode(b64_content) else {
+                continue;
+            };
+
+            let resolved_lrc = if fmt == "lrc" {
+                String::from_utf8(raw_bytes)
+                    .ok()
+                    .map(|s| s.trim().trim_start_matches('\u{feff}').to_string())
+                    .filter(|s| !s.is_empty() && has_valid_lrc_timestamps(s))
+            } else {
+                decode_kugou_krc_to_lrc(&raw_bytes).ok()
+            };
+
+            if let Some(lrc_text) = resolved_lrc {
+                let plain = strip_lrc_timestamps_to_plain(&lrc_text);
+                if ref_has_jp && !plain.chars().any(|c| matches!(c as u32, 0x3040..=0x30FF)) {
+                    continue;
+                }
+                return Some(LyricsData {
+                    synced: Some(lrc_text),
+                    plain: if plain.is_empty() { None } else { Some(plain) },
+                    source: "KuGou Music".to_string(),
+                });
+            }
+        }
+    }
+
+    None
+}
+
 pub async fn fetch_lyrics(
     session: &AuthSession,
     track_title: &str,
@@ -2867,43 +3235,106 @@ pub async fn fetch_lyrics_with_duration(
     duration_seconds: Option<f64>,
 ) -> Result<LyricsData, String> {
     let candidates = build_title_candidates(track_title);
-    let mut best_plain_fallback: Option<LyricsData> = None;
 
-    // 1. LRCLIB inteligente (limpa part./feat., títulos bilíngues, exige match de título + artista/duração e prioriza synced)
-    if let Some(lrclib_data) = fetch_lrclib_lyrics(&candidates, artist_name, duration_seconds).await {
-        if lrclib_data.synced.is_some() {
-            return Ok(lrclib_data);
+    // Fase 1 (corrida com retorno imediato se LRCLIB já trouxer letra sincronizada; sem esperar timeout de 6s do YTM)
+    let lrclib_fut = fetch_lrclib_lyrics(&candidates, artist_name, duration_seconds);
+    let ytm_fut = async {
+        if video_id.is_empty() {
+            None
+        } else {
+            fetch_ytm_lyrics(session, video_id).await.ok().flatten()
         }
-        best_plain_fallback = Some(lrclib_data);
+    };
+
+    tokio::pin!(lrclib_fut);
+    tokio::pin!(ytm_fut);
+
+    let lrclib_opt: Option<LyricsData>;
+    let ytm_opt: Option<LyricsData>;
+
+    tokio::select! {
+        res = &mut lrclib_fut => {
+            if let Some(ref data) = res {
+                if data.synced.is_some() {
+                    return Ok(data.clone());
+                }
+            }
+            lrclib_opt = res;
+            ytm_opt = ytm_fut.await;
+        }
+        res = &mut ytm_fut => {
+            ytm_opt = res;
+            let ytm_has_synced = ytm_opt
+                .as_ref()
+                .and_then(|d| d.synced.as_ref())
+                .is_some();
+            // Se o YTM já entregou letra sincronizada, dá apenas uma janela curta (1.2s) ao LRCLIB
+            // para evitar esperar 6s de timeout caso lrclib.net esteja lento/indisponível
+            lrclib_opt = if ytm_has_synced {
+                tokio::time::timeout(std::time::Duration::from_millis(1200), lrclib_fut)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                lrclib_fut.await
+            };
+            if let Some(ref data) = lrclib_opt {
+                if data.synced.is_some() {
+                    return Ok(data.clone());
+                }
+            }
+        }
     }
 
-    // 2. YouTube Music Timed Lyrics (ANDROID_MUSIC) + fallback plain (WEB_REMIX) pelo video_id exato
-    let mut ytm_plain_ref: Option<String> = None;
-    if !video_id.is_empty() {
-        if let Ok(Some(ytm_data)) = fetch_ytm_lyrics(session, video_id).await {
-            if ytm_data.synced.is_some() {
-                return Ok(ytm_data);
-            }
-            if ytm_data.plain.is_some() {
-                ytm_plain_ref = ytm_data.plain.clone();
-                best_plain_fallback = Some(ytm_data);
-            }
+    if let Some(ref ytm_data) = ytm_opt {
+        if ytm_data.synced.is_some() {
+            return Ok(ytm_data.clone());
         }
     }
 
-    // 3. NetEase Cloud Music (acervo comunitário LRC muito completo para J-Pop, Vocaloid, Anime e K-Pop)
-    if let Some(netease_data) = fetch_netease_synced_lyrics(
+    let ytm_plain_ref = ytm_opt.as_ref().and_then(|d| d.plain.clone());
+    // Prioriza texto oficial do YouTube Music (pelo video_id exato) sobre plain do LRCLIB
+    let best_plain_fallback = ytm_opt
+        .filter(|d| d.plain.is_some())
+        .or_else(|| lrclib_opt.filter(|d| d.plain.is_some()));
+
+    // Fase 2 (corrida paralela: retorna assim que NetEase ou KuGou entregar letra sincronizada validada)
+    let netease_fut = fetch_netease_synced_lyrics(
         &candidates,
         artist_name,
         duration_seconds,
         ytm_plain_ref.as_deref(),
-    )
-    .await
-    {
-        return Ok(netease_data);
+    );
+    let kugou_fut = fetch_kugou_synced_lyrics(
+        &candidates,
+        artist_name,
+        duration_seconds,
+        ytm_plain_ref.as_deref(),
+    );
+
+    tokio::pin!(netease_fut);
+    tokio::pin!(kugou_fut);
+
+    tokio::select! {
+        res = &mut netease_fut => {
+            if let Some(netease_data) = res {
+                return Ok(netease_data);
+            }
+            if let Some(kugou_data) = kugou_fut.await {
+                return Ok(kugou_data);
+            }
+        }
+        res = &mut kugou_fut => {
+            if let Some(kugou_data) = res {
+                return Ok(kugou_data);
+            }
+            if let Some(netease_data) = netease_fut.await {
+                return Ok(netease_data);
+            }
+        }
     }
 
-    // 4. Retorna a melhor letra simples obtida (que contará com auto-rolagem estimada + recalibração em 1 clique)
+    // Fase 3: Retorna a melhor letra simples obtida para leitura limpa
     if let Some(plain_data) = best_plain_fallback {
         return Ok(plain_data);
     }
@@ -6394,5 +6825,63 @@ mod tests {
         });
         let scored = score_lrclib_candidate(&valid_song, &cands, "MIMI", Some(173.0));
         assert!(scored.is_some());
+    }
+
+    #[test]
+    fn test_kugou_krc_decoder_roundtrip_and_invalid_header() {
+        use std::io::Write;
+
+        // 1. Rejeita header inválido
+        assert!(decode_kugou_krc_to_lrc(b"notkrc_data").is_err());
+        assert!(decode_kugou_krc_to_lrc(b"krc1").is_err());
+
+        // 2. Roundtrip real: texto KRC -> Zlib -> XOR 16 bytes -> header "krc1" -> decode_kugou_krc_to_lrc
+        let sample_krc = "[ar:MIMI]\n[ti:Mystery]\n[8500,2200]<0,400,0>最新<400,400,0>話<800,300,0>が<1100,1100,0>プロローグ\n[15230,3100]<0,1500,0>わたしたちの<1500,1600,0>ミステリー\n[24000,2800]<0,2800,0>推理させて 最後まで";
+
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(sample_krc.as_bytes()).unwrap();
+        let compressed = encoder.finish().unwrap();
+
+        let mut raw_krc = Vec::with_capacity(4 + compressed.len());
+        raw_krc.extend_from_slice(b"krc1");
+        for (idx, &b) in compressed.iter().enumerate() {
+            raw_krc.push(b ^ KUGOU_KRC_XOR_KEY[idx % KUGOU_KRC_XOR_KEY.len()]);
+        }
+
+        let decoded_lrc = decode_kugou_krc_to_lrc(&raw_krc).expect("KRC válido deve decodificar");
+        assert!(decoded_lrc.contains("[00:08.50]最新話がプロローグ"));
+        assert!(decoded_lrc.contains("[00:15.23]わたしたちのミステリー"));
+        assert!(decoded_lrc.contains("[00:24.00]推理させて 最後まで"));
+    }
+
+    #[test]
+    fn test_pure_music_track_filter_blocks_podcasts_shorts_and_long_compilations() {
+        let mk = |id: &str, title: &str, dur: Option<u64>| Track {
+            id: id.to_string(),
+            title: title.to_string(),
+            artist: "Artista".to_string(),
+            album: None,
+            artist_id: None,
+            album_id: None,
+            artwork_url: None,
+            duration: None,
+            duration_seconds: dur,
+            set_video_id: None,
+        };
+
+        let tracks = vec![
+            mk("ok1", "Mystery (part. KASANE TETO)", Some(173)),
+            mk("ok2", "Bohemian Rhapsody", Some(355)),
+            mk("ok3", "Faixa sem duração conhecida", None),
+            mk("pod1", "Flow Podcast #412 - Entrevista", Some(4200)),
+            mk("short1", "Teaser engraçado #shorts", Some(28)),
+            mk("mix1", "Lofi Hip Hop 2 Hours Study With Me", Some(7200)),
+            mk("long1", "Show Completo Ao Vivo 2025", Some(2400)),
+            mk("clip1", "Vinheta curta", Some(20)),
+        ];
+
+        let filtered = filter_pure_music_tracks(tracks);
+        let ids: Vec<&str> = filtered.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["ok1", "ok2", "ok3"]);
     }
 }

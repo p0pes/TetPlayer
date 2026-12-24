@@ -563,8 +563,18 @@ export const Sidebar = React.memo(function Sidebar({
   const isCollectionLoading = isLoadingPlaylists || isLoadingAlbums;
 
   return (
-    <aside className="w-64 bg-[#0c0e15]/85 border-r border-white/[0.06] flex flex-col justify-between p-4 select-none shrink-0">
-      <div className="space-y-4 flex-1 flex flex-col min-h-0">
+    <aside className="relative w-64 bg-[#0c0e15]/85 border-r border-white/[0.06] flex flex-col justify-between p-4 select-none shrink-0">
+      {/* Ambient Sidebar & Edge Glow sincronizado ao Aurora da capa (Item 2.6 — 0% CPU extra) */}
+      <div
+        aria-hidden="true"
+        data-testid="ambient-sidebar-glow-layer"
+        className="absolute inset-0 pointer-events-none overflow-hidden z-0"
+      >
+        <div className="absolute inset-0 ambient-sidebar-glow" />
+        <div className="absolute inset-y-0 right-0 w-px ambient-sidebar-edge" />
+      </div>
+
+      <div className="relative z-10 space-y-4 flex-1 flex flex-col min-h-0">
         {/* Menu de Navegação Principal */}
         <nav className="space-y-1">
           <button
@@ -961,7 +971,7 @@ export const Sidebar = React.memo(function Sidebar({
       </div>
 
       {/* Rodapé Compacto de Conta & Configurações (Linha Única) */}
-      <div className="pt-3 border-t border-white/[0.06] shrink-0">
+      <div className="relative z-10 pt-3 border-t border-white/[0.06] shrink-0">
         <div className="bg-white/[0.03] rounded-xl px-2.5 py-2 border border-white/[0.06] space-y-2">
           <div className="flex items-center justify-between gap-2">
             <div

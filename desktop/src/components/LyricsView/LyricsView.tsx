@@ -6,19 +6,17 @@ import {
   AlertCircle,
   RefreshCw,
   Languages,
-  AlignLeft,
-  RotateCcw,
-  Check,
 } from "lucide-react";
 import { usePlayer, usePlaybackProgress } from "../../context/PlayerContext";
 import { useLyrics } from "../../hooks/useLyrics";
+import { LyricLine } from "../../types";
 import { LyricsFontSize, SettingsService } from "../../services/settings";
-import { EstimatedLyricLine } from "../../services/estimatedLyrics";
 import {
   fetchRomajiLyrics,
   getCachedRomajiLines,
   hasCjkOrKana,
 } from "../../services/romaji";
+import { mapCounterpartTimestamp } from "../../services/streamCache";
 
 const FONT_SIZE_ORDER: LyricsFontSize[] = ["sm", "md", "lg", "xl"];
 const FONT_SIZE_LABELS: Record<LyricsFontSize, string> = {
@@ -29,16 +27,18 @@ const FONT_SIZE_LABELS: Record<LyricsFontSize, string> = {
 };
 
 interface LyricTypographyScale {
-  active: string;
-  adjacent: string;
-  near: string;
-  far: string;
-  romajiActive: string;
-  romajiInactive: string;
-  plain: string;
+  syncedLine: string;
+  romajiLine: string;
+  plainLine: string;
   plainRomaji: string;
 }
 
+/**
+ * Escala tipográfica uniforme por nível (`sm`..`xl`):
+ * Todas as linhas sincronizadas mantêm o MESMO `font-size` e `font-weight` fixos,
+ * evitando mudança de altura/quebra de linha (zero efeito de "pop" ao trocar de verso).
+ * A linha ativa é destacada suavemente apenas via GPU (`opacity`, `color` e `translate3d`).
+ */
 function getLyricTypography(
   fontSize: LyricsFontSize,
   isFocusMode: boolean,
@@ -48,47 +48,31 @@ function getLyricTypography(
     switch (fontSize) {
       case "sm":
         return {
-          active: "text-2xl sm:text-3xl xl:text-[2.15rem]",
-          adjacent: "text-lg sm:text-xl xl:text-[1.4rem]",
-          near: "text-base sm:text-lg xl:text-[1.18rem]",
-          far: "text-[15px] sm:text-base xl:text-[1.05rem]",
-          romajiActive: "text-sm sm:text-[15px]",
-          romajiInactive: "text-[13px] sm:text-sm",
-          plain: "text-lg sm:text-xl xl:text-[1.45rem]",
+          syncedLine: "text-xl sm:text-2xl xl:text-[1.65rem]",
+          romajiLine: "text-sm sm:text-[15px]",
+          plainLine: "text-lg sm:text-xl xl:text-[1.45rem]",
           plainRomaji: "text-sm sm:text-[15px]",
         };
       case "lg":
         return {
-          active: "text-4xl sm:text-[2.75rem] xl:text-[3.1rem]",
-          adjacent: "text-2xl sm:text-[1.75rem] xl:text-[1.95rem]",
-          near: "text-xl sm:text-2xl xl:text-[1.55rem]",
-          far: "text-lg sm:text-xl xl:text-[1.3rem]",
-          romajiActive: "text-lg sm:text-xl",
-          romajiInactive: "text-[15px] sm:text-base",
-          plain: "text-2xl sm:text-[1.7rem] xl:text-[1.9rem]",
+          syncedLine: "text-3xl sm:text-[2.2rem] xl:text-[2.5rem]",
+          romajiLine: "text-base sm:text-lg",
+          plainLine: "text-2xl sm:text-[1.7rem] xl:text-[1.9rem]",
           plainRomaji: "text-base sm:text-lg",
         };
       case "xl":
         return {
-          active: "text-[2.5rem] sm:text-[3.1rem] xl:text-[3.5rem]",
-          adjacent: "text-[1.7rem] sm:text-[2rem] xl:text-[2.25rem]",
-          near: "text-2xl sm:text-[1.65rem] xl:text-[1.8rem]",
-          far: "text-xl sm:text-2xl xl:text-[1.48rem]",
-          romajiActive: "text-xl sm:text-[1.35rem]",
-          romajiInactive: "text-base sm:text-lg",
-          plain: "text-[1.7rem] sm:text-[2rem] xl:text-[2.2rem]",
+          syncedLine: "text-[2.1rem] sm:text-[2.55rem] xl:text-[2.9rem]",
+          romajiLine: "text-lg sm:text-xl",
+          plainLine: "text-[1.7rem] sm:text-[2rem] xl:text-[2.2rem]",
           plainRomaji: "text-lg sm:text-xl",
         };
       case "md":
       default:
         return {
-          active: "text-3xl sm:text-4xl xl:text-[2.6rem]",
-          adjacent: "text-xl sm:text-2xl xl:text-[1.65rem]",
-          near: "text-lg sm:text-xl xl:text-[1.35rem]",
-          far: "text-base sm:text-lg xl:text-xl",
-          romajiActive: "text-base sm:text-lg",
-          romajiInactive: "text-sm sm:text-[15px]",
-          plain: "text-xl sm:text-2xl xl:text-[1.65rem]",
+          syncedLine: "text-2xl sm:text-3xl xl:text-[2.05rem]",
+          romajiLine: "text-[15px] sm:text-base",
+          plainLine: "text-xl sm:text-2xl xl:text-[1.65rem]",
           plainRomaji: "text-[15px] sm:text-base",
         };
     }
@@ -98,97 +82,65 @@ function getLyricTypography(
     switch (fontSize) {
       case "sm":
         return {
-          active: "text-lg sm:text-xl xl:text-[1.4rem]",
-          adjacent: "text-[15px] sm:text-base xl:text-[1.08rem]",
-          near: "text-sm sm:text-[15px] xl:text-base",
-          far: "text-sm xl:text-[15px]",
-          romajiActive: "text-[13px]",
-          romajiInactive: "text-xs",
-          plain: "text-[15px] sm:text-base xl:text-[1.1rem]",
+          syncedLine: "text-base sm:text-[1.08rem] xl:text-[1.2rem]",
+          romajiLine: "text-xs sm:text-[13px]",
+          plainLine: "text-[15px] sm:text-base xl:text-[1.1rem]",
           plainRomaji: "text-xs sm:text-[13px]",
         };
       case "lg":
         return {
-          active: "text-2xl sm:text-[1.65rem] xl:text-[1.95rem]",
-          adjacent: "text-lg sm:text-xl xl:text-[1.32rem]",
-          near: "text-base sm:text-lg xl:text-[1.15rem]",
-          far: "text-[15px] sm:text-base xl:text-[1.05rem]",
-          romajiActive: "text-[15px] sm:text-base",
-          romajiInactive: "text-sm",
-          plain: "text-lg sm:text-xl xl:text-[1.38rem]",
+          syncedLine: "text-xl sm:text-[1.42rem] xl:text-[1.62rem]",
+          romajiLine: "text-sm sm:text-[15px]",
+          plainLine: "text-lg sm:text-xl xl:text-[1.38rem]",
           plainRomaji: "text-[15px]",
         };
       case "xl":
         return {
-          active: "text-[1.6rem] sm:text-[1.9rem] xl:text-[2.2rem]",
-          adjacent: "text-xl sm:text-[1.3rem] xl:text-[1.48rem]",
-          near: "text-lg sm:text-xl xl:text-[1.28rem]",
-          far: "text-base sm:text-lg xl:text-[1.15rem]",
-          romajiActive: "text-base sm:text-lg",
-          romajiInactive: "text-[15px]",
-          plain: "text-xl sm:text-[1.38rem] xl:text-[1.55rem]",
+          syncedLine: "text-[1.42rem] sm:text-[1.65rem] xl:text-[1.88rem]",
+          romajiLine: "text-[15px] sm:text-base",
+          plainLine: "text-xl sm:text-[1.38rem] xl:text-[1.55rem]",
           plainRomaji: "text-base",
         };
       case "md":
       default:
         return {
-          active: "text-xl sm:text-2xl xl:text-[1.7rem]",
-          adjacent: "text-base sm:text-lg xl:text-[1.18rem]",
-          near: "text-[15px] sm:text-base xl:text-[1.06rem]",
-          far: "text-sm sm:text-[15px] xl:text-base",
-          romajiActive: "text-sm sm:text-[15px]",
-          romajiInactive: "text-[13px] sm:text-sm",
-          plain: "text-[17px] sm:text-lg xl:text-[1.22rem]",
+          syncedLine: "text-lg sm:text-[1.25rem] xl:text-[1.42rem]",
+          romajiLine: "text-[13px] sm:text-sm",
+          plainLine: "text-[17px] sm:text-lg xl:text-[1.22rem]",
           plainRomaji: "text-sm",
         };
     }
   }
 
-  // Modo Música + Letras (painel largo 52–56%)
+  // Modo Música + Letras (painel amplo 52–56%)
   switch (fontSize) {
     case "sm":
       return {
-        active: "text-xl sm:text-2xl xl:text-[1.65rem]",
-        adjacent: "text-base sm:text-[1.08rem] xl:text-[1.18rem]",
-        near: "text-[15px] sm:text-base",
-        far: "text-sm sm:text-[15px]",
-        romajiActive: "text-[13px] sm:text-sm",
-        romajiInactive: "text-xs sm:text-[13px]",
-        plain: "text-base sm:text-[1.08rem] xl:text-[1.16rem]",
+        syncedLine: "text-lg sm:text-xl xl:text-[1.35rem]",
+        romajiLine: "text-xs sm:text-[13px]",
+        plainLine: "text-base sm:text-[1.08rem] xl:text-[1.16rem]",
         plainRomaji: "text-xs sm:text-[13px]",
       };
     case "lg":
       return {
-        active: "text-[1.7rem] sm:text-[2rem] xl:text-[2.3rem]",
-        adjacent: "text-xl sm:text-[1.38rem] xl:text-[1.55rem]",
-        near: "text-lg sm:text-[1.22rem] xl:text-[1.35rem]",
-        far: "text-base sm:text-lg xl:text-[1.2rem]",
-        romajiActive: "text-[15px] sm:text-base",
-        romajiInactive: "text-sm sm:text-[15px]",
-        plain: "text-xl sm:text-[1.4rem] xl:text-[1.55rem]",
+        syncedLine: "text-2xl sm:text-[1.72rem] xl:text-[1.95rem]",
+        romajiLine: "text-[15px] sm:text-base",
+        plainLine: "text-xl sm:text-[1.4rem] xl:text-[1.55rem]",
         plainRomaji: "text-[15px] sm:text-base",
       };
     case "xl":
       return {
-        active: "text-[1.95rem] sm:text-[2.3rem] xl:text-[2.65rem]",
-        adjacent: "text-[1.35rem] sm:text-[1.55rem] xl:text-[1.75rem]",
-        near: "text-xl sm:text-[1.35rem] xl:text-[1.5rem]",
-        far: "text-lg sm:text-xl xl:text-[1.32rem]",
-        romajiActive: "text-base sm:text-lg",
-        romajiInactive: "text-[15px] sm:text-base",
-        plain: "text-[1.35rem] sm:text-[1.6rem] xl:text-[1.75rem]",
+        syncedLine: "text-[1.7rem] sm:text-[2rem] xl:text-[2.25rem]",
+        romajiLine: "text-base sm:text-lg",
+        plainLine: "text-[1.35rem] sm:text-[1.6rem] xl:text-[1.75rem]",
         plainRomaji: "text-base sm:text-lg",
       };
     case "md":
     default:
       return {
-        active: "text-2xl sm:text-[1.75rem] xl:text-[2rem]",
-        adjacent: "text-lg sm:text-[1.2rem] xl:text-[1.35rem]",
-        near: "text-base sm:text-[1.08rem] xl:text-[1.18rem]",
-        far: "text-[15px] sm:text-base xl:text-[1.08rem]",
-        romajiActive: "text-sm sm:text-[15px]",
-        romajiInactive: "text-[13px] sm:text-sm",
-        plain: "text-lg sm:text-[1.25rem] xl:text-[1.35rem]",
+        syncedLine: "text-xl sm:text-[1.45rem] xl:text-[1.65rem]",
+        romajiLine: "text-[13px] sm:text-[15px]",
+        plainLine: "text-lg sm:text-[1.25rem] xl:text-[1.35rem]",
         plainRomaji: "text-sm sm:text-[15px]",
       };
   }
@@ -196,13 +148,12 @@ function getLyricTypography(
 
 interface LyricLineRowProps {
   index: number;
-  line: EstimatedLyricLine;
+  line: LyricLine;
   romaji?: string;
   isActive: boolean;
   distance: number;
   isPast: boolean;
   hasActiveLine: boolean;
-  isEstimatedSync: boolean;
   isFastScrolling: boolean;
   fontSize: LyricsFontSize;
   isFocusMode: boolean;
@@ -221,7 +172,6 @@ const LyricLineRow = React.memo(
     distance,
     isPast,
     hasActiveLine,
-    isEstimatedSync,
     isFastScrolling,
     fontSize,
     isFocusMode,
@@ -231,55 +181,54 @@ const LyricLineRow = React.memo(
   }: LyricLineRowProps) {
     const scale = getLyricTypography(fontSize, isFocusMode, isVideoMode);
 
-    let depthStyle = "";
+    // Transição fluida sem "pop": mesmo tamanho/peso de fonte em todas as linhas;
+    // apenas opacidade, cor e leve deslize horizontal GPU (`translate3d`) mudam suavemente.
+    let visualStateClass = "";
     if (isActive) {
-      depthStyle = `${scale.active} font-extrabold text-white opacity-100 scale-[1.01] drop-shadow-[0_0_18px_var(--accent-glow)] [text-shadow:0_0_20px_rgba(255,255,255,0.42)] animate-lyric-bounce`;
+      visualStateClass =
+        "text-white opacity-100 translate-x-2 [text-shadow:0_0_18px_rgba(255,255,255,0.22)]";
     } else if (!hasActiveLine) {
-      // Durante a introdução instrumental (antes do 1º verso), mantém os primeiros versos nítidos e legíveis
-      depthStyle =
+      visualStateClass =
         index <= 2
-          ? `${scale.adjacent} font-semibold text-[#e2e8f0] opacity-85 scale-100 hover:text-white hover:opacity-100`
-          : `${scale.near} font-medium text-[#cbd5e1] opacity-55 scale-100 hover:text-white hover:opacity-90`;
+          ? "text-[#e2e8f0] opacity-80 translate-x-0 hover:text-white hover:opacity-100"
+          : "text-[#cbd5e1] opacity-50 translate-x-0 hover:text-white hover:opacity-90";
     } else if (distance === 1) {
-      depthStyle = isPast
-        ? `${scale.adjacent} font-semibold text-[#cbd5e1] opacity-65 scale-100 hover:text-white hover:opacity-100`
-        : `${scale.adjacent} font-semibold text-[#e2e8f0] opacity-82 scale-100 hover:text-white hover:opacity-100`;
+      visualStateClass = isPast
+        ? "text-[#cbd5e1] opacity-52 translate-x-0 hover:text-white hover:opacity-95"
+        : "text-[#e2e8f0] opacity-70 translate-x-0 hover:text-white hover:opacity-100";
     } else if (distance <= 3) {
-      depthStyle = isPast
-        ? `${scale.near} font-medium text-[#94a3b8] opacity-42 scale-100 hover:text-[#cbd5e1] hover:opacity-85`
-        : `${scale.near} font-medium text-[#cbd5e1] opacity-58 scale-100 hover:text-white hover:opacity-90`;
+      visualStateClass = isPast
+        ? "text-[#94a3b8] opacity-32 translate-x-0 hover:text-[#cbd5e1] hover:opacity-80"
+        : "text-[#cbd5e1] opacity-45 translate-x-0 hover:text-white hover:opacity-85";
     } else {
-      depthStyle = isPast
-        ? `${scale.far} font-medium text-[#64748b] opacity-28 scale-100 hover:text-[#94a3b8] hover:opacity-75`
-        : `${scale.far} font-medium text-[#94a3b8] opacity-38 scale-100 hover:text-[#e2e8f0] hover:opacity-78`;
+      visualStateClass = isPast
+        ? "text-[#64748b] opacity-22 translate-x-0 hover:text-[#94a3b8] hover:opacity-70"
+        : "text-[#94a3b8] opacity-30 translate-x-0 hover:text-[#e2e8f0] hover:opacity-75";
     }
 
-    const blurStyle = isFastScrolling && !isActive ? "blur-[1px]" : "blur-0";
-    const stanzaSpacing = line.stanzaBreakBefore
-      ? isFocusMode
-        ? "mt-7"
-        : "mt-5"
-      : "";
+    const blurStyle = isFastScrolling && !isActive ? "blur-[0.6px]" : "blur-0";
 
     return (
       <div
         data-lyric-time={line.time}
         ref={isActive ? activeLyricRef : null}
         onClick={() => onSelect(index, line.time)}
-        title={
-          isEstimatedSync
-            ? "Clique quando este verso começar para sincronizar"
-            : undefined
-        }
-        className={`${stanzaSpacing} py-2 px-3.5 -mx-3.5 rounded-xl cursor-pointer select-none origin-left will-change-transform max-w-full text-left leading-snug tracking-[-0.012em] hover:bg-white/[0.045] transition-[transform,opacity,filter,color,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${depthStyle} ${blurStyle}`}
+        className={`relative py-2 pl-4 pr-3 -ml-1 rounded-xl cursor-pointer select-none will-change-[transform,opacity] max-w-full text-left leading-relaxed font-bold tracking-[-0.012em] hover:bg-white/[0.04] transition-[transform,opacity,color,background-color] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${scale.syncedLine} ${visualStateClass} ${blurStyle}`}
       >
+        {/* Indicador lateral luminoso suave na linha ativa (100% GPU opacity + scaleY, zero reflow) */}
+        <span
+          aria-hidden="true"
+          className={`absolute left-0 top-2.5 bottom-2.5 w-[3px] rounded-full bg-[var(--accent)] shadow-[0_0_10px_var(--accent-glow)] transition-[opacity,transform] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] pointer-events-none ${
+            isActive ? "opacity-100 scale-y-100" : "opacity-0 scale-y-50"
+          }`}
+        />
         <div>{line.text}</div>
         {romaji && (
           <span
-            className={`block mt-1 font-normal tracking-normal [text-shadow:none] drop-shadow-none leading-snug ${
+            className={`block mt-1 font-medium tracking-normal [text-shadow:none] leading-snug transition-colors duration-350 ${scale.romajiLine} ${
               isActive
-                ? `${scale.romajiActive} text-[var(--accent-text)] opacity-95`
-                : `${scale.romajiInactive} text-[#94a3b8] opacity-85`
+                ? "text-[var(--accent-text)] opacity-95"
+                : "text-[#94a3b8] opacity-80"
             }`}
           >
             {romaji}
@@ -295,14 +244,12 @@ const LyricLineRow = React.memo(
       prev.distance === next.distance &&
       prev.isPast === next.isPast &&
       prev.hasActiveLine === next.hasActiveLine &&
-      prev.isEstimatedSync === next.isEstimatedSync &&
       prev.isFastScrolling === next.isFastScrolling &&
       prev.fontSize === next.fontSize &&
       prev.isFocusMode === next.isFocusMode &&
       prev.isVideoMode === next.isVideoMode &&
       prev.line.time === next.line.time &&
       prev.line.text === next.line.text &&
-      prev.line.stanzaBreakBefore === next.line.stanzaBreakBefore &&
       prev.romaji === next.romaji
     );
   }
@@ -316,13 +263,28 @@ export interface LyricsViewProps {
 export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsViewProps) {
   const {
     currentTrack,
+    activeVideoId,
+    currentTrackCounterpart,
     isNowPlayingOpen,
     nowPlayingTab,
     showLyrics,
     handleSeekTo,
-    getExactPlaybackTime,
   } = usePlayer();
-  const { currentTime, duration } = usePlaybackProgress();
+  const { currentTime } = usePlaybackProgress();
+
+  // Quando o modo Vídeo reproduz um clipe oficial (OMV) distinto da faixa de álbum (ATV),
+  // traduz o timestamp OMV -> ATV para manter as letras 100% sincronizadas com o vídeo (incl. intros de clipe)
+  const isPlayingDistinctVideoCounterpart = Boolean(
+    currentTrackCounterpart?.has_distinct_counterpart &&
+      activeVideoId &&
+      currentTrack?.id &&
+      activeVideoId !== currentTrack.id &&
+      activeVideoId === currentTrackCounterpart.music_video_id
+  );
+
+  const syncedCurrentTime = isPlayingDistinctVideoCounterpart
+    ? mapCounterpartTimestamp(currentTime, currentTrackCounterpart ?? null, "videoToAudio")
+    : currentTime;
 
   const [romajiEnabled, setRomajiEnabled] = useState<boolean>(
     () => SettingsService.getSetting("romajiLyricsEnabled") ?? false
@@ -330,37 +292,19 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
   const [fontSize, setFontSize] = useState<LyricsFontSize>(
     () => SettingsService.getSetting("lyricsFontSize") ?? "md"
   );
-  const [estimatedSyncEnabled, setEstimatedSyncEnabled] = useState<boolean>(
-    () => SettingsService.getSetting("estimatedLyricsSyncEnabled") ?? true
-  );
   const [romajiLines, setRomajiLines] = useState<string[] | null>(null);
   const [isLoadingRomaji, setIsLoadingRomaji] = useState(false);
-  const [calibrationToast, setCalibrationToast] = useState<string | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return SettingsService.subscribe((settings) => {
       setRomajiEnabled(settings.romajiLyricsEnabled ?? false);
       setFontSize(settings.lyricsFontSize ?? "md");
-      setEstimatedSyncEnabled(settings.estimatedLyricsSyncEnabled ?? true);
     });
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
   }, []);
 
   const {
     lyricsData,
     parsedLyrics,
-    effectiveLyrics,
-    isEstimatedSync,
-    hasCalibration,
-    syncOffsetSeconds,
     isLoadingLyrics,
     lyricsError,
     activeLyricIndex,
@@ -370,46 +314,41 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
     activeLyricRef,
     handleLyricsContainerScroll,
     handleRecenterLyrics,
+    recenterIfNotUserScrolling,
     handleLyricClick,
-    calibrateAnchorAtLine,
-    nudgeSyncOffset,
-    resetCalibration,
     retryLyrics,
   } = useLyrics({
     currentTrack,
-    currentTime,
-    duration,
-    estimatedSyncEnabled,
+    currentTime: syncedCurrentTime,
     isNowPlayingOpen,
     nowPlayingTab,
     showLyrics,
   });
 
-  // Limpa feedback efêmero ao trocar de faixa
+  // Re-centraliza suavemente quando a geometria do painel muda (ex: Música <-> Vídeo, Modo Foco, A-/A+, Romaji)
   useEffect(() => {
-    setCalibrationToast(null);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-      toastTimerRef.current = null;
-    }
-  }, [currentTrack?.id]);
+    if (activeLyricIndex === -1 || parsedLyrics.length === 0) return;
+    const rafId = requestAnimationFrame(() => {
+      recenterIfNotUserScrolling();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isVideoMode, isFocusMode, fontSize, romajiEnabled, romajiLines, recenterIfNotUserScrolling]);
 
   const plainLines = useMemo(() => {
-    if (effectiveLyrics.length > 0 || !lyricsData?.plain) return [];
+    if (parsedLyrics.length > 0 || !lyricsData?.plain) return [];
     return lyricsData.plain.replace(/\r\n/g, "\n").split("\n");
-  }, [effectiveLyrics.length, lyricsData?.plain]);
+  }, [parsedLyrics.length, lyricsData?.plain]);
 
   const activeSourceLines = useMemo(() => {
-    if (effectiveLyrics.length > 0) return effectiveLyrics.map((l) => l.text);
+    if (parsedLyrics.length > 0) return parsedLyrics.map((l) => l.text);
     return plainLines;
-  }, [effectiveLyrics, plainLines]);
+  }, [parsedLyrics, plainLines]);
 
   const hasCjkLyrics = useMemo(
     () => activeSourceLines.some((line) => hasCjkOrKana(line)),
     [activeSourceLines]
   );
 
-  const isPlainOnlyTrack = Boolean(!lyricsData?.synced && lyricsData?.plain);
   const hasAnyLyrics = Boolean(lyricsData?.synced || lyricsData?.plain);
   const plainScale = useMemo(
     () => getLyricTypography(fontSize, isFocusMode, isVideoMode),
@@ -424,35 +363,17 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
     });
   }, []);
 
-  const toggleEstimatedSync = useCallback(() => {
-    setEstimatedSyncEnabled((prev) => {
-      const next = !prev;
-      SettingsService.updateSetting("estimatedLyricsSyncEnabled", next);
-      return next;
-    });
-  }, []);
-
   const stepFontSize = useCallback((delta: -1 | 1) => {
     setFontSize((prev) => {
       const idx = FONT_SIZE_ORDER.indexOf(prev);
       const safeIdx = idx === -1 ? 1 : idx;
-      const next = FONT_SIZE_ORDER[Math.max(0, Math.min(FONT_SIZE_ORDER.length - 1, safeIdx + delta))];
+      const next =
+        FONT_SIZE_ORDER[Math.max(0, Math.min(FONT_SIZE_ORDER.length - 1, safeIdx + delta))];
       if (next !== prev) {
         SettingsService.updateSetting("lyricsFontSize", next);
       }
       return next;
     });
-  }, []);
-
-  const showCalibrationFeedback = useCallback((message: string) => {
-    setCalibrationToast(message);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setCalibrationToast(null);
-      toastTimerRef.current = null;
-    }, 2400);
   }, []);
 
   // Carrega Romaji sob demanda (com cache 0ms em memória + SQLite persistente) quando a música tem CJK/Kana
@@ -496,46 +417,37 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
     };
   }, [romajiEnabled, hasCjkLyrics, currentTrack?.id, activeSourceLines]);
 
-  // Refs para manter onSelect 100% estável no React.memo de LyricLineRow sem closures obsoletas de currentTime
-  const currentTimeRef = useRef(currentTime);
-  currentTimeRef.current = currentTime;
-  const isEstimatedSyncRef = useRef(isEstimatedSync);
-  isEstimatedSyncRef.current = isEstimatedSync;
   const handleLyricClickRef = useRef(handleLyricClick);
   handleLyricClickRef.current = handleLyricClick;
-  const calibrateAnchorRef = useRef(calibrateAnchorAtLine);
-  calibrateAnchorRef.current = calibrateAnchorAtLine;
   const handleSeekToRef = useRef(handleSeekTo);
   handleSeekToRef.current = handleSeekTo;
-  const getExactTimeRef = useRef(getExactPlaybackTime);
-  getExactTimeRef.current = getExactPlaybackTime;
+  const counterpartStateRef = useRef({
+    isDistinct: isPlayingDistinctVideoCounterpart,
+    info: currentTrackCounterpart ?? null,
+  });
+  counterpartStateRef.current = {
+    isDistinct: isPlayingDistinctVideoCounterpart,
+    info: currentTrackCounterpart ?? null,
+  };
 
-  const handleSelectLine = useCallback(
-    (lineIndex: number, lineTime: number) => {
-      if (isEstimatedSyncRef.current) {
-        const liveTime = getExactTimeRef.current?.() ?? currentTimeRef.current;
-        calibrateAnchorRef.current(lineIndex, liveTime);
-        showCalibrationFeedback("Sincronizado neste verso — restante reajustado");
-      } else {
-        handleLyricClickRef.current(lineTime, handleSeekToRef.current, lineIndex);
-      }
-    },
-    [showCalibrationFeedback]
-  );
+  const handleSelectLine = useCallback((lineIndex: number, lineTime: number) => {
+    const seekAdapter = (targetAudioTime: number) => {
+      const { isDistinct, info } = counterpartStateRef.current;
+      const mapped = isDistinct
+        ? mapCounterpartTimestamp(targetAudioTime, info, "audioToVideo")
+        : targetAudioTime;
+      handleSeekToRef.current(mapped);
+    };
+    handleLyricClickRef.current(lineTime, seekAdapter, lineIndex);
+  }, []);
 
   const fontSizeIndex = FONT_SIZE_ORDER.indexOf(fontSize);
   const canDecreaseFont = fontSizeIndex > 0;
   const canIncreaseFont = fontSizeIndex < FONT_SIZE_ORDER.length - 1;
-  const formattedOffset =
-    syncOffsetSeconds > 0
-      ? `+${syncOffsetSeconds}s`
-      : syncOffsetSeconds < 0
-      ? `${syncOffsetSeconds}s`
-      : null;
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-      {/* Barra compacta de leitura: Romaji, Sincronia Estimada + ajuste fino, e tamanho A- / A+ */}
+      {/* Barra limpa de leitura: Romaji (quando CJK/Kana/Hangul) + tamanho A- / A+ */}
       {hasAnyLyrics && !isLoadingLyrics && !lyricsError && (
         <div
           className={`${
@@ -547,7 +459,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
               isFocusMode ? "max-w-4xl mx-auto" : ""
             } flex flex-wrap items-center justify-between gap-2`}
           >
-            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               {hasCjkLyrics && (
                 <button
                   type="button"
@@ -573,79 +485,6 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
                 </button>
               )}
 
-              {isPlainOnlyTrack && (
-                <>
-                  <button
-                    type="button"
-                    onClick={toggleEstimatedSync}
-                    aria-pressed={estimatedSyncEnabled}
-                    title={
-                      estimatedSyncEnabled
-                        ? "Alternar para texto fixo sem rolagem automática"
-                        : "Ativar rolagem automática estimada com calibração em 1 clique"
-                    }
-                    className={`inline-flex items-center gap-1.5 px-3 h-7 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer select-none ${
-                      estimatedSyncEnabled
-                        ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-white shadow-sm"
-                        : "bg-white/[0.04] hover:bg-white/[0.08] border-white/[0.08] text-[#a0a5b8] hover:text-white"
-                    }`}
-                  >
-                    {estimatedSyncEnabled ? (
-                      <Sparkles className="w-3 h-3 text-[var(--accent-text)]" />
-                    ) : (
-                      <AlignLeft className="w-3 h-3 text-[#8c91a4]" />
-                    )}
-                    <span>{estimatedSyncEnabled ? "Sincronia estimada" : "Texto fixo"}</span>
-                  </button>
-
-                  {isEstimatedSync && (
-                    <div
-                      className="inline-flex items-center h-7 rounded-full bg-white/[0.04] border border-white/[0.08] overflow-hidden"
-                      role="group"
-                      aria-label="Ajuste fino da sincronia estimada"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => nudgeSyncOffset(-1)}
-                        title="Adiantar letra em 1 segundo"
-                        aria-label="Adiantar letra em 1 segundo"
-                        className="px-2 h-full text-[11px] font-mono font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-                      >
-                        −1s
-                      </button>
-                      {formattedOffset && (
-                        <span className="px-1.5 text-[10px] font-mono font-semibold text-[var(--accent-text)] select-none">
-                          {formattedOffset}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => nudgeSyncOffset(1)}
-                        title="Atrasar letra em 1 segundo"
-                        aria-label="Atrasar letra em 1 segundo"
-                        className="px-2 h-full text-[11px] font-mono font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer border-l border-white/[0.06]"
-                      >
-                        +1s
-                      </button>
-                      {hasCalibration && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            resetCalibration();
-                            showCalibrationFeedback("Calibração restaurada");
-                          }}
-                          title="Restaurar sincronia estimada padrão"
-                          aria-label="Restaurar sincronia estimada padrão"
-                          className="px-2 h-full text-[#8c91a4] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer border-l border-white/[0.06] flex items-center justify-center"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-
               {isLoadingRomaji && (
                 <span className="text-[11px] text-[#71778c] animate-view-fade">
                   Convertendo leitura...
@@ -655,7 +494,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
 
             {/* Controle rápido de tamanho da fonte (A- / A+) */}
             <div
-              className="inline-flex items-center h-7 rounded-full bg-white/[0.04] border border-white/[0.08] overflow-hidden shrink-0"
+              className="inline-flex items-center h-7 rounded-full bg-white/[0.04] border border-white/[0.08] overflow-hidden shrink-0 ml-auto"
               role="group"
               aria-label={`Tamanho da fonte das letras: ${FONT_SIZE_LABELS[fontSize]}`}
             >
@@ -687,24 +526,6 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
               </button>
             </div>
           </div>
-
-          {/* Dica discreta / confirmação efêmera de calibração em 1 clique */}
-          {isEstimatedSync && (
-            <div className={`${isFocusMode ? "max-w-4xl mx-auto" : ""} mt-1.5 min-h-[16px]`}>
-              {calibrationToast ? (
-                <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] animate-view-fade">
-                  <Check className="w-3 h-3 shrink-0" />
-                  <span>{calibrationToast}</span>
-                </p>
-              ) : (
-                <p className="text-[11px] text-[#757c93]">
-                  {hasCalibration
-                    ? "Calibrado para esta faixa · clique em qualquer verso para reajustar"
-                    : "Sem timestamps oficiais · clique no verso cantado agora para calibrar"}
-                </p>
-              )}
-            </div>
-          )}
         </div>
       )}
 
@@ -744,23 +565,23 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
             </div>
             <p className="text-sm font-semibold text-white">Nenhuma letra encontrada</p>
             <p className="text-xs text-[#71778c] max-w-xs">
-              Não encontramos a letra desta faixa no LRCLIB, YouTube Music ou NetEase.
+              Não encontramos a letra desta faixa no LRCLIB, YouTube Music, NetEase ou KuGou Music.
             </p>
           </div>
-        ) : effectiveLyrics.length > 0 ? (
+        ) : parsedLyrics.length > 0 ? (
           <div
             className={`${
-              isFocusMode ? "max-w-4xl mx-auto py-14 space-y-5" : "py-10 space-y-3.5"
+              isFocusMode ? "max-w-4xl mx-auto py-14 space-y-3" : "py-10 space-y-2"
             } w-full animate-view-fade`}
           >
-            {effectiveLyrics.map((line, idx) => {
+            {parsedLyrics.map((line, idx) => {
               const isActive = idx === activeLyricIndex;
               const distance = activeLyricIndex !== -1 ? Math.abs(idx - activeLyricIndex) : 999;
               const isPast = activeLyricIndex !== -1 && idx < activeLyricIndex;
 
               return (
                 <LyricLineRow
-                  key={`${isEstimatedSync ? "est" : "lrc"}-${idx}`}
+                  key={`lrc-${idx}`}
                   index={idx}
                   line={line}
                   romaji={romajiEnabled ? romajiLines?.[idx] || undefined : undefined}
@@ -768,7 +589,6 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
                   distance={distance}
                   isPast={isPast}
                   hasActiveLine={activeLyricIndex !== -1}
-                  isEstimatedSync={isEstimatedSync}
                   isFastScrolling={isFastScrolling}
                   fontSize={fontSize}
                   isFocusMode={isFocusMode}
@@ -781,11 +601,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
 
             <div className="pt-8 pb-4 flex items-center gap-1.5 text-[11px] font-medium text-[#5e6479]">
               <Sparkles className="w-3 h-3 text-[var(--accent-text)]/80" />
-              <span>
-                {isEstimatedSync
-                  ? `Fonte: ${lyricsData?.source} · Sincronia estimada`
-                  : `Letra sincronizada via ${lyricsData?.source}`}
-              </span>
+              <span>Letra sincronizada via {lyricsData?.source}</span>
             </div>
           </div>
         ) : lyricsData?.plain ? (
@@ -794,7 +610,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
               isFocusMode ? "max-w-4xl mx-auto py-8" : "py-6"
             } w-full animate-view-fade`}
           >
-            <div className={`space-y-3 ${plainScale.plain} text-[#dde1ee] leading-relaxed font-sans`}>
+            <div className={`space-y-3 ${plainScale.plainLine} text-[#dde1ee] leading-relaxed font-medium font-sans`}>
               {plainLines.map((line, idx) => {
                 const romaji = romajiEnabled ? romajiLines?.[idx] : undefined;
                 if (!line.trim()) {
@@ -821,8 +637,8 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
         ) : null}
       </div>
 
-      {/* Botão Flutuante de Sincronização ao Rolar Manualmente */}
-      {isUserScrolledAway && effectiveLyrics.length > 0 && activeLyricIndex !== -1 && (
+      {/* Botão Flutuante de Sincronização ao Rolar Manualmente (apenas em letras sincronizadas reais) */}
+      {isUserScrolledAway && parsedLyrics.length > 0 && activeLyricIndex !== -1 && (
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20">
           <button
             type="button"
@@ -830,11 +646,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
             className="flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--accent)] hover:opacity-90 text-white text-xs font-semibold shadow-xl shadow-[var(--accent-glow)] border border-[var(--accent-border)] backdrop-blur-md transition-[opacity,transform] active:scale-95 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-white" />
-            <span>
-              {parsedLyrics.length > 0
-                ? "Sincronizar com o áudio"
-                : "Voltar ao verso atual"}
-            </span>
+            <span>Sincronizar com o áudio</span>
           </button>
         </div>
       )}

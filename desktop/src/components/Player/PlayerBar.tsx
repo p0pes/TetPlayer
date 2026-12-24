@@ -86,9 +86,19 @@ export const PlayerBar = memo(function PlayerBar() {
   }, []);
 
   return (
-    <footer className="h-20 shrink-0 border-t border-white/[0.06] bg-[#0b0d14]/92 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-6 z-40">
+    <footer className="relative h-20 shrink-0 border-t border-white/[0.06] bg-[#0b0d14]/92 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-6 z-40">
+      {/* Ambient Edge Glow sincronizado ao Aurora no vidro da PlayerBar (Item 2.6 — sem clipar popovers) */}
+      <div
+        aria-hidden="true"
+        data-testid="ambient-playerbar-glow-layer"
+        className="absolute inset-0 pointer-events-none overflow-hidden z-0"
+      >
+        <div className="absolute inset-0 ambient-playerbar-glow" />
+        <div className="absolute inset-x-0 top-0 h-px ambient-playerbar-edge" />
+      </div>
+
       {/* Faixa Atual e Mini Player Isolado na Extrema Esquerda */}
-      <div className="flex items-center gap-2 sm:gap-3 w-[28%] min-w-0 max-w-[280px]">
+      <div className="relative z-10 flex items-center gap-2 sm:gap-3 w-[28%] min-w-0 max-w-[280px]">
         {/* Botão Mini Player Isolado em Destaque na Extrema Esquerda */}
         <button
           onClick={toggleMiniPlayer}
@@ -179,7 +189,7 @@ export const PlayerBar = memo(function PlayerBar() {
       </div>
 
       {/* Controles Centrais e Scrubber */}
-      <div className="flex-1 min-w-0 max-w-xl flex flex-col items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-2">
+      <div className="relative z-10 flex-1 min-w-0 max-w-xl flex flex-col items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-2">
         <div className="flex items-center gap-1.5 sm:gap-2.5 md:gap-3">
           {/* Modo Aleatório (Shuffle) */}
           <button
@@ -298,7 +308,7 @@ export const PlayerBar = memo(function PlayerBar() {
       </div>
 
       {/* Fila, Letras, Sleep Timer, Mobile Hub, Saída de Áudio & Volume (100% Iconográfico + Scroll 0-Cliques) */}
-      <div className="flex items-center justify-end gap-1 sm:gap-1.5 w-[31%] min-w-0 max-w-[360px]">
+      <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-1.5 w-[31%] min-w-0 max-w-[360px]">
         {/* Visualizador de Áudio Mini Silencioso (Sem Rótulo Textual) */}
         <div
           title={isPlaying ? "Reproduzindo áudio" : "Áudio em pausa"}

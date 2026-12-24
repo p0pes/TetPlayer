@@ -16,6 +16,7 @@ interface UseKeyboardShortcutsProps {
   toggleMiniPlayer: () => void;
   isNowPlayingOpen: boolean;
   nowPlayingTab: NowPlayingTab;
+  isVinylMode?: boolean;
   toggleNowPlaying: () => void;
   openNowPlaying: (tab: NowPlayingTab) => void;
   closeNowPlaying: () => void;
@@ -35,6 +36,7 @@ export function useKeyboardShortcuts({
   toggleMiniPlayer,
   isNowPlayingOpen,
   nowPlayingTab,
+  isVinylMode = false,
   toggleNowPlaying,
   openNowPlaying,
   closeNowPlaying,
@@ -53,6 +55,7 @@ export function useKeyboardShortcuts({
     toggleMiniPlayer,
     isNowPlayingOpen,
     nowPlayingTab,
+    isVinylMode,
     toggleNowPlaying,
     openNowPlaying,
     closeNowPlaying,
@@ -72,6 +75,7 @@ export function useKeyboardShortcuts({
     toggleMiniPlayer,
     isNowPlayingOpen,
     nowPlayingTab,
+    isVinylMode,
     toggleNowPlaying,
     openNowPlaying,
     closeNowPlaying,
@@ -171,7 +175,7 @@ export function useKeyboardShortcuts({
         case "KeyL":
           if (hasModifier) break;
           e.preventDefault();
-          if (h.isNowPlayingOpen && h.nowPlayingTab === "lyrics") {
+          if (h.isNowPlayingOpen && h.nowPlayingTab === "lyrics" && !h.isVinylMode) {
             h.closeNowPlaying();
           } else {
             h.openNowPlaying("lyrics");
@@ -180,7 +184,7 @@ export function useKeyboardShortcuts({
         case "KeyQ":
           if (hasModifier) break;
           e.preventDefault();
-          if (h.isNowPlayingOpen && h.nowPlayingTab === "queue") {
+          if (h.isNowPlayingOpen && h.nowPlayingTab === "queue" && !h.isVinylMode) {
             h.closeNowPlaying();
           } else {
             h.openNowPlaying("queue");

@@ -17,7 +17,6 @@ import {
   RefreshCw,
   Trash2,
   Command,
-  Flame,
   Music2,
   SlidersHorizontal,
   LogIn,
@@ -31,6 +30,9 @@ import {
   Wifi,
   WifiOff,
   AlertCircle,
+  Flame,
+  RadioTower,
+  Shuffle,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { NetworkService, useNetworkStatus } from "../../services/network";
@@ -95,8 +97,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [appStoragePath, setAppStoragePath] = useState<string>("");
   const [hasAvatarError, setHasAvatarError] = useState(false);
   const [hoveredVisualizerStyle, setHoveredVisualizerStyle] = useState<VisualizerStyle | null>(null);
+  const [discordConnected, setDiscordConnected] = useState<boolean | null>(null);
   const cacheSuccessTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backdropMouseDownRef = useRef(false);
+
+  // Consulta o status real do IPC do Discord quando a aba Sistema está aberta
+  useEffect(() => {
+    if (!isOpen || activeTab !== "system" || !settings.discordRpcEnabled) {
+      setDiscordConnected(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fetchStatus = () => {
+      invoke<boolean>("get_discord_rpc_status")
+        .then((connected) => {
+          if (!cancelled && typeof connected === "boolean") {
+            setDiscordConnected(connected);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setDiscordConnected(null);
+        });
+    };
+
+    fetchStatus();
+    const intervalId = window.setInterval(fetchStatus, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [isOpen, activeTab, settings.discordRpcEnabled]);
 
   useEffect(() => {
     setHasAvatarError(false);
@@ -219,7 +250,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-modal-title"
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      className={`fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
       onMouseDown={(e) => {
         backdropMouseDownRef.current = e.target === e.currentTarget;
       }}
@@ -416,6 +447,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="checkbox"
                         checked={settings.normalizeVolume}
                         onChange={(e) => updateSetting("normalizeVolume", e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-[#1f2436] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]" />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="border-t border-[#1f2434] pt-5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Shuffle className="w-4 h-4 text-[var(--accent-text)]" />
+                        Smart Shuffle (Espalhamento Anti-Cluster)
+                      </h3>
+                      <p className="text-xs text-[#8c91a4] mt-1">
+                        Aplica embaralhamento Fisher-Yates imparcial com espalhamento inteligente que evita tocar faixas do mesmo artista em sequência e empurra músicas ouvidas nos últimos 60 min mais para o fim da fila.
+                      </p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
+                      <input
+                        type="checkbox"
+                        checked={settings.smartShuffleEnabled}
+                        onChange={(e) => updateSetting("smartShuffleEnabled", e.target.checked)}
+                        aria-label="Ativar Smart Shuffle anti-cluster"
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-[#1f2436] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]" />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="border-t border-[#1f2434] pt-5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <Music2 className="w-4 h-4 text-[var(--accent-text)]" />
+                        Modo &quot;100% Música&quot; (Anti-Podcast &amp; Anti-Shorts)
+                      </h3>
+                      <p className="text-xs text-[#8c91a4] mt-1">
+                        Filtra automaticamente da Rádio Contínua e das recomendações itens fora do formato musical (duração acima de 15 min ou abaixo de 45s, podcasts, #shorts, lives e compilações longas).
+                      </p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
+                      <input
+                        type="checkbox"
+                        checked={settings.pureMusicMode}
+                        onChange={(e) => updateSetting("pureMusicMode", e.target.checked)}
+                        aria-label="Ativar Modo 100% Música"
                         className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-[#1f2436] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]" />
@@ -628,8 +707,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Intensidade do Aurora Glow Dinâmico
                       </h3>
                       <p className="text-xs text-[#8c91a4] mt-1">
-                        Controla a luminosidade das auras difusas no fundo sincronizadas com a capa do álbum.
-                        Em 0%, desativa o efeito difuso para visual ultra limpo e economia de GPU.
+                        Controla a luminosidade das auras difusas no fundo e do banho de luz ambiente nas bordas da barra lateral e do player inferior, sincronizados com a capa do álbum.
+                        Em 0%, desativa todos os efeitos difusos para visual ultra limpo e economia de GPU.
                       </p>
                     </div>
                   </div>
@@ -658,8 +737,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         Capas Animadas 3D (Motion Cover)
                       </h3>
                       <p className="text-xs text-[#8c91a4] mt-1">
-                        Perspectiva tridimensional interativa estilo Apple Music com amortecimento suave
-                        ao passar o mouse e feixe de luz especular.
+                        Perspectiva interativa suave ao passar o mouse e feixe de luz especular sobre a capa no modo Música.
                       </p>
                     </div>
                     <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
@@ -667,6 +745,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         type="checkbox"
                         checked={settings.motionCoverEnabled}
                         onChange={(e) => updateSetting("motionCoverEnabled", e.target.checked)}
+                        aria-label="Ativar Capas Animadas Motion Cover"
                         className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-[#1f2436] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]" />
@@ -802,6 +881,72 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </p>
                     </button>
                   </div>
+                </div>
+
+                <div className="border-t border-[#1f2434] pt-5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                        <RadioTower className="w-4 h-4 text-[var(--accent-text)]" />
+                        <span>Discord Rich Presence (Status em Tempo Real)</span>
+                        {settings.discordRpcEnabled && discordConnected !== null && (
+                          <span
+                            data-testid="discord-rpc-status-badge"
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              discordConnected
+                                ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-400"
+                                : "bg-amber-500/10 border-amber-500/25 text-amber-300"
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                discordConnected ? "bg-emerald-400" : "bg-amber-400"
+                              }`}
+                            />
+                            {discordConnected ? "Conectado" : "Aguardando Discord"}
+                          </span>
+                        )}
+                      </h3>
+                      <p className="text-xs text-[#8c91a4] mt-1">
+                        Exibe no seu perfil do Discord a música atual, artista, capa do álbum, barra de progresso e botão para ouvir no YouTube Music.
+                      </p>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0 ml-4">
+                      <input
+                        type="checkbox"
+                        checked={settings.discordRpcEnabled}
+                        onChange={(e) => updateSetting("discordRpcEnabled", e.target.checked)}
+                        aria-label="Ativar Discord Rich Presence"
+                        className="sr-only peer"
+                      />
+                      <div className="w-11 h-6 bg-[#1f2436] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--accent)]" />
+                    </label>
+                  </div>
+
+                  {settings.discordRpcEnabled && (
+                    <div className="mt-3 p-3 rounded-xl bg-[#141724] border border-[#202534]">
+                      <label
+                        htmlFor="discord-client-id-input"
+                        className="block text-[11px] font-semibold text-[#c7ccdc]"
+                      >
+                        Client ID Personalizado do Discord (Opcional)
+                      </label>
+                      <p className="text-[10px] text-[#7f869e] mt-0.5">
+                        Deixe em branco para usar a integração padrão pronta de YouTube Music, ou informe o Application ID numérico do seu app no Discord Developer Portal.
+                      </p>
+                      <input
+                        id="discord-client-id-input"
+                        type="text"
+                        inputMode="numeric"
+                        placeholder="Padrão automático (YouTube Music)"
+                        value={settings.discordClientId || ""}
+                        onChange={(e) =>
+                          updateSetting("discordClientId", e.target.value.replace(/[^\d]/g, "").slice(0, 22))
+                        }
+                        className="mt-2 w-full px-3 py-1.5 rounded-lg bg-[#0e1018] border border-[#242a3d] focus:border-[var(--accent)] focus:outline-none text-xs font-mono text-white placeholder-[#565d75]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="border-t border-[#1f2434] pt-5">

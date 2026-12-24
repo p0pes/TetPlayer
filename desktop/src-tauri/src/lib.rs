@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod discord;
 pub mod server;
 pub mod stats;
 pub mod ytm;
@@ -10,7 +11,7 @@ use auth::{
 use stats::PlaybackStats;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
@@ -19,7 +20,7 @@ use ytm::{
     remove_track_from_playlist as api_remove_track_from_playlist,
     edit_playlist_metadata as api_edit_playlist_metadata, delete_playlist as api_delete_playlist,
     reorder_playlist_track as api_reorder_playlist_track, like_track as api_like_track, unlike_track as api_unlike_track,
-    fetch_lyrics_with_duration, romanize_lyrics_lines, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
+    fetch_lyrics_with_duration, filter_pure_music_tracks, romanize_lyrics_lines, get_home_recommendations, get_playlist_tracks as fetch_playlist_tracks,
     get_radio_tracks as fetch_radio_tracks, get_stream_info as fetch_stream_info,
     get_video_counterpart as fetch_video_counterpart,
     get_user_playlists as fetch_user_playlists, get_user_albums as fetch_user_albums,
@@ -91,6 +92,18 @@ fn parse_content_range_total(header_val: Option<&reqwest::header::HeaderValue>) 
 
 static LOGIN_POLL_GEN: AtomicU64 = AtomicU64::new(0);
 static MAIN_WINDOW_SHOWN: AtomicBool = AtomicBool::new(false);
+static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+struct SavedWindowFullscreenState {
+    was_maximized: bool,
+    rect: (i32, i32, i32, i32),
+    style: isize,
+}
+
+#[cfg(target_os = "windows")]
+static SAVED_FULLSCREEN_STATE: OnceLock<Mutex<Option<SavedWindowFullscreenState>>> =
+    OnceLock::new();
 
 #[tauri::command]
 fn get_auth_status(state: State<'_, AppState>) -> PublicAuthStatus {
@@ -290,9 +303,17 @@ async fn search_tracks(state: State<'_, AppState>, query: String) -> Result<Vec<
 }
 
 #[tauri::command]
-async fn get_quick_tracks(state: State<'_, AppState>) -> Result<Vec<Track>, String> {
+async fn get_quick_tracks(
+    state: State<'_, AppState>,
+    pure_music_only: Option<bool>,
+) -> Result<Vec<Track>, String> {
     let session = state.read_session();
-    get_home_recommendations(&session).await
+    let tracks = get_home_recommendations(&session).await?;
+    if pure_music_only.unwrap_or(false) {
+        Ok(filter_pure_music_tracks(tracks))
+    } else {
+        Ok(tracks)
+    }
 }
 
 #[tauri::command]
@@ -448,9 +469,15 @@ async fn get_artist_details(
 async fn get_radio_tracks(
     state: State<'_, AppState>,
     video_id: String,
+    pure_music_only: Option<bool>,
 ) -> Result<Vec<Track>, String> {
     let session = state.read_session();
-    fetch_radio_tracks(&session, &video_id).await
+    let tracks = fetch_radio_tracks(&session, &video_id).await?;
+    if pure_music_only.unwrap_or(false) {
+        Ok(filter_pure_music_tracks(tracks))
+    } else {
+        Ok(tracks)
+    }
 }
 
 #[tauri::command]
@@ -473,6 +500,22 @@ async fn get_video_counterpart(
     fetch_video_counterpart(&session, &video_id, title.as_deref(), artist.as_deref()).await
 }
 
+const LYRICS_SQLITE_CACHE_PREFIX: &str = "tetplayer_lyrics_v2_";
+const LYRICS_CACHE_TTL_SECS: u64 = 30 * 24 * 60 * 60; // 30 dias
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedLyricsEntry {
+    data: LyricsData,
+    cached_at: u64,
+}
+
+fn current_epoch_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 #[tauri::command]
 async fn get_track_lyrics(
     state: State<'_, AppState>,
@@ -480,9 +523,69 @@ async fn get_track_lyrics(
     artist: String,
     video_id: String,
     duration_seconds: Option<f64>,
+    force_refresh: Option<bool>,
 ) -> Result<LyricsData, String> {
+    let bypass_cache = force_refresh.unwrap_or(false);
+    let valid_cache_key = if validate_video_id(&video_id).is_ok() {
+        Some(format!("{LYRICS_SQLITE_CACHE_PREFIX}{video_id}"))
+    } else {
+        None
+    };
+
+    // 1. Consulta cache persistente SQLite (0ms, com TTL de 30 dias e ignorado quando force_refresh = true)
+    if !bypass_cache {
+        if let Some(ref key) = valid_cache_key {
+            let key_clone = key.clone();
+            if let Ok(Ok(Some(raw_json))) =
+                tokio::task::spawn_blocking(move || stats::get_cache_entry(&key_clone)).await
+            {
+                let now = current_epoch_secs();
+                let maybe_data = match serde_json::from_str::<CachedLyricsEntry>(&raw_json) {
+                    Ok(entry) if now.saturating_sub(entry.cached_at) <= LYRICS_CACHE_TTL_SECS => {
+                        Some(entry.data)
+                    }
+                    Ok(_) => None, // Cache expirado pelo TTL de 30 dias
+                    Err(_) => serde_json::from_str::<LyricsData>(&raw_json).ok(),
+                };
+                if let Some(cached_data) = maybe_data {
+                    if cached_data
+                        .synced
+                        .as_deref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        return Ok(cached_data);
+                    }
+                }
+            }
+        }
+    }
+
     let session = state.read_session();
-    fetch_lyrics_with_duration(&session, &title, &artist, &video_id, duration_seconds).await
+    let fetched =
+        fetch_lyrics_with_duration(&session, &title, &artist, &video_id, duration_seconds).await?;
+
+    // 2. Persiste apenas letras sincronizadas reais (com timestamp para expiração/TTL)
+    if let Some(key) = valid_cache_key {
+        let has_synced = fetched
+            .synced
+            .as_deref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        if has_synced {
+            let entry = CachedLyricsEntry {
+                data: fetched.clone(),
+                cached_at: current_epoch_secs(),
+            };
+            if let Ok(serialized) = serde_json::to_string(&entry) {
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _ = stats::set_cache_entry(&key, &serialized);
+                });
+            }
+        }
+    }
+
+    Ok(fetched)
 }
 
 #[tauri::command]
@@ -986,6 +1089,7 @@ fn minimize_window(window: tauri::Window) {
 #[tauri::command]
 fn hide_to_tray(window: tauri::Window) {
     MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+    exit_fullscreen_if_active(&window);
     cancel_peek_cursor_watcher();
     cancel_docked_cursor_watcher();
     cancel_drag_and_snap();
@@ -1014,6 +1118,7 @@ fn close_window(window: tauri::Window) {
     cancel_peek_cursor_watcher();
     cancel_docked_cursor_watcher();
     cancel_drag_and_snap();
+    discord::shutdown_discord_presence();
     let _ = window.set_ignore_cursor_events(false);
     let _ = window.close();
 }
@@ -1021,6 +1126,148 @@ fn close_window(window: tauri::Window) {
 #[tauri::command]
 fn is_window_maximized(window: tauri::Window) -> bool {
     window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+fn set_window_fullscreen(window: tauri::Window, fullscreen: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
+            HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER,
+            SWP_NOSIZE, SWP_SHOWWINDOW, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZE,
+            WS_THICKFRAME,
+        };
+
+        let saved_store = SAVED_FULLSCREEN_STATE.get_or_init(|| Mutex::new(None));
+
+        if fullscreen {
+            let was_already_fs = FULLSCREEN_ACTIVE.load(Ordering::SeqCst);
+            let was_maximized = window.is_maximized().unwrap_or(false);
+
+            if !was_already_fs {
+                if let Ok(hwnd) = window.hwnd() {
+                    let hwnd_raw = hwnd.0 as HWND;
+                    let mut rect = RECT {
+                        left: 0,
+                        top: 0,
+                        right: 1050,
+                        bottom: 720,
+                    };
+                    let style = unsafe {
+                        let _ = GetWindowRect(hwnd_raw, &mut rect);
+                        GetWindowLongPtrW(hwnd_raw, GWL_STYLE)
+                    };
+                    let w = (rect.right - rect.left).max(800);
+                    let h = (rect.bottom - rect.top).max(550);
+                    if let Ok(mut guard) = saved_store.lock() {
+                        *guard = Some(SavedWindowFullscreenState {
+                            was_maximized,
+                            rect: (rect.left, rect.top, w, h),
+                            style,
+                        });
+                    }
+                }
+            }
+
+            if was_maximized {
+                let _ = window.unmaximize();
+            }
+
+            configure_window_dwm_frame(&window, true);
+            let _ = window.set_fullscreen(true);
+
+            // Em janelas borderless + transparent:true no Windows 10/11, força cobertura total
+            // sobre a área física do monitor (incluindo a barra de tarefas do Windows).
+            if let (Ok(hwnd), Ok(Some(monitor))) = (window.hwnd(), window.current_monitor()) {
+                let hwnd_raw = hwnd.0 as HWND;
+                let mon_pos = monitor.position();
+                let mon_size = monitor.size();
+                unsafe {
+                    let cur_style = GetWindowLongPtrW(hwnd_raw, GWL_STYLE);
+                    let strip_mask = (WS_CAPTION
+                        | WS_THICKFRAME
+                        | WS_MAXIMIZE
+                        | WS_BORDER
+                        | WS_DLGFRAME) as isize;
+                    let fs_style = cur_style & !strip_mask;
+                    let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, fs_style);
+                    let _ = SetWindowPos(
+                        hwnd_raw,
+                        HWND_TOPMOST,
+                        mon_pos.x,
+                        mon_pos.y,
+                        mon_size.width as i32,
+                        mon_size.height as i32,
+                        SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                    );
+                }
+            }
+
+            let _ = window.set_always_on_top(true);
+            FULLSCREEN_ACTIVE.store(true, Ordering::SeqCst);
+            return true;
+        } else {
+            FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+            let _ = window.set_always_on_top(false);
+            let _ = window.set_fullscreen(false);
+
+            let restored = saved_store.lock().ok().and_then(|mut g| g.take());
+            if let (Ok(hwnd), Some(saved)) = (window.hwnd(), restored) {
+                let hwnd_raw = hwnd.0 as HWND;
+                unsafe {
+                    let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, saved.style);
+                    if saved.was_maximized {
+                        let _ = SetWindowPos(
+                            hwnd_raw,
+                            HWND_NOTOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                        );
+                    } else {
+                        let _ = SetWindowPos(
+                            hwnd_raw,
+                            HWND_NOTOPMOST,
+                            saved.rect.0,
+                            saved.rect.1,
+                            saved.rect.2,
+                            saved.rect.3,
+                            SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                        );
+                    }
+                }
+                if saved.was_maximized {
+                    let _ = window.maximize();
+                }
+            }
+
+            configure_window_dwm_frame(&window, false);
+            return false;
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = window.set_fullscreen(fullscreen);
+        let actual = window.is_fullscreen().unwrap_or(fullscreen);
+        FULLSCREEN_ACTIVE.store(actual, Ordering::SeqCst);
+        actual
+    }
+}
+
+fn exit_fullscreen_if_active(window: &tauri::Window) {
+    if FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
+        let _ = set_window_fullscreen(window.clone(), false);
+    }
+}
+
+#[tauri::command]
+fn is_window_fullscreen(window: tauri::Window) -> bool {
+    FULLSCREEN_ACTIVE.load(Ordering::SeqCst) || window.is_fullscreen().unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1444,6 +1691,7 @@ fn set_mini_player_mode(window: tauri::Window, enabled: bool) -> Result<(), Stri
     cancel_drag_and_snap();
     let _ = window.set_ignore_cursor_events(false);
     if enabled {
+        exit_fullscreen_if_active(&window);
         let _ = window.unmaximize();
         let _ = window.set_resizable(false);
         let _ = window.set_maximizable(false);
@@ -1916,6 +2164,7 @@ pub fn run() {
                     .show_menu_on_left_click(false)
                     .on_menu_event(|app, event| match event.id.as_ref() {
                         "quit" => {
+                            discord::shutdown_discord_presence();
                             app.exit(0);
                         }
                         "play_pause" => {
@@ -1935,6 +2184,11 @@ pub fn run() {
                                 if let Ok(is_visible) = window.is_visible() {
                                     if is_visible {
                                         MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
+                                        if FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
+                                            FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+                                            let _ = window.set_always_on_top(false);
+                                            let _ = window.set_fullscreen(false);
+                                        }
                                         cancel_peek_cursor_watcher();
                                         cancel_docked_cursor_watcher();
                                         cancel_drag_and_snap();
@@ -1982,6 +2236,37 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
+                if let tauri::WindowEvent::Focused(focused) = event {
+                    let _ = window.set_always_on_top(*focused);
+                    #[cfg(target_os = "windows")]
+                    if *focused {
+                        use windows_sys::Win32::Foundation::HWND;
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+                        };
+                        if let (Ok(hwnd), Ok(Some(monitor))) =
+                            (window.hwnd(), window.current_monitor())
+                        {
+                            let mon_pos = monitor.position();
+                            let mon_size = monitor.size();
+                            unsafe {
+                                let _ = SetWindowPos(
+                                    hwnd.0 as HWND,
+                                    HWND_TOPMOST,
+                                    mon_pos.x,
+                                    mon_pos.y,
+                                    mon_size.width as i32,
+                                    mon_size.height as i32,
+                                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             show_main_window,
             get_auth_status,
@@ -2022,6 +2307,8 @@ pub fn run() {
             toggle_maximize_window,
             close_window,
             is_window_maximized,
+            set_window_fullscreen,
+            is_window_fullscreen,
             start_drag_window,
             set_mini_player_mode,
             dock_mini_player,
@@ -2040,7 +2327,10 @@ pub fn run() {
             server::get_mobile_hub_info,
             server::regenerate_mobile_pairing_token,
             server::sync_mobile_hub_state,
-            server::send_mobile_remote_command
+            server::send_mobile_remote_command,
+            discord::update_discord_presence,
+            discord::clear_discord_presence,
+            discord::get_discord_rpc_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

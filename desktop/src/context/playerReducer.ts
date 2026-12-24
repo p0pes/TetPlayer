@@ -19,13 +19,28 @@ export type QueueAction =
         index: number;
         preserveExistingCount?: number;
         preservedOriginalQueue?: Track[];
+        smartShuffle?: boolean;
+        recentTrackIds?: string[];
       };
     }
   | { type: "PLAY_FROM_QUEUE"; payload: { index: number } }
   | { type: "REMOVE_FROM_QUEUE"; payload: { index: number } }
   | { type: "CLEAR_UPCOMING_QUEUE" }
-  | { type: "TOGGLE_SHUFFLE" }
-  | { type: "SET_SHUFFLE"; payload: boolean }
+  | {
+      type: "TOGGLE_SHUFFLE";
+      payload?: {
+        smartShuffle?: boolean;
+        recentTrackIds?: string[];
+      };
+    }
+  | {
+      type: "SET_SHUFFLE";
+      payload: boolean;
+      options?: {
+        smartShuffle?: boolean;
+        recentTrackIds?: string[];
+      };
+    }
   | { type: "CYCLE_REPEAT_MODE" }
   | { type: "SET_REPEAT_MODE"; payload: RepeatMode }
   | { type: "TOGGLE_AUTOPLAY_RADIO" }
@@ -50,13 +65,195 @@ export type QueueAction =
 /**
  * Embaralha um array via algoritmo Fisher-Yates de forma pura
  */
-export function shuffleArray<T>(items: T[]): T[] {
+export function shuffleArray<T>(items: T[], rng: () => number = Math.random): T[] {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = Math.floor(rng() * (i + 1));
     [result[i], result[j]] = [result[j], result[i]];
   }
   return result;
+}
+
+/**
+ * Normaliza a chave do artista principal de uma faixa para evitar clusters do mesmo artista
+ * (ex.: "MIMI (feat. Kasane Teto)" e "MIMI" compartilham a mesma chave "mimi").
+ */
+export function normalizeArtistKey(artist?: string | null): string {
+  if (!artist) return "";
+  return artist
+    .toLowerCase()
+    .replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|part\.?|with|prod\.?)\b[^\)\]]*[\)\]]/gi, "")
+    .split(/\s*(?:,|&|\/|\bx\b|\bfeat\.?\b|\bft\.?\b|\bpart\.?\b|\be\b)\s*/i)[0]
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export interface SmartShuffleOptions {
+  /** Artista da faixa que toca imediatamente antes da lista embaralhada (evita repetir na transição). */
+  seedArtist?: string | null;
+  /** IDs de faixas ouvidas nos últimos 60 minutos (recebem penalidade para irem mais ao fundo). */
+  recentTrackIds?: ReadonlySet<string> | string[];
+  /** Ativa o espalhamento anti-cluster de artista + penalidade de recém-ouvidas (Item 1.4). */
+  smartSpread?: boolean;
+  /** PRNG injetável para testes determinísticos. */
+  rng?: () => number;
+}
+
+function spreadByArtist(
+  tracks: Track[],
+  seedArtistKey: string,
+  rng: () => number
+): Track[] {
+  if (tracks.length <= 1) return [...tracks];
+
+  // Agrupa por artista principal e embaralha cada balde via Fisher-Yates imparcial
+  const buckets = new Map<string, Track[]>();
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    const key = normalizeArtistKey(t.artist) || `__unknown_${i}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(t);
+  }
+
+  // Se todos os itens são do mesmo artista ou todos são distintos, Fisher-Yates puro basta
+  if (buckets.size === 1) {
+    return shuffleArray(tracks, rng);
+  }
+  if (buckets.size === tracks.length) {
+    const pure = shuffleArray(tracks, rng);
+    if (seedArtistKey && normalizeArtistKey(pure[0].artist) === seedArtistKey && pure.length > 1) {
+      const swapIdx = pure.findIndex((t, idx) => idx > 0 && normalizeArtistKey(t.artist) !== seedArtistKey);
+      if (swapIdx > 0) {
+        [pure[0], pure[swapIdx]] = [pure[swapIdx], pure[0]];
+      }
+    }
+    return pure;
+  }
+
+  // Posicionamento estratificado com offset aleatório uniforme por artista (algoritmo estilo Spotify/Plexamp)
+  const positioned: Array<{ track: Track; key: string; pos: number }> = [];
+  for (const [key, list] of buckets.entries()) {
+    const shuffledBucket = shuffleArray(list, rng);
+    const m = shuffledBucket.length;
+    const baseOffset = rng();
+    for (let k = 0; k < m; k++) {
+      // Jitter pequeno dentro da fatia [0, 1/m) mantém espaçamento equilibrado sem previsibilidade
+      const jitter = (rng() - 0.5) * 0.28;
+      const rawPos = (k + baseOffset + jitter) / m;
+      const pos = ((rawPos % 1) + 1) % 1;
+      positioned.push({ track: shuffledBucket[k], key, pos });
+    }
+  }
+
+  positioned.sort((a, b) => a.pos - b.pos);
+  const result = positioned.map((entry) => entry.track);
+
+  // Passe final anti-adjacência: garante zero artistas colados sempre que matematicamente possível
+  for (let i = 0; i < result.length; i++) {
+    const prevKey = i === 0 ? seedArtistKey : normalizeArtistKey(result[i - 1].artist);
+    const curKey = normalizeArtistKey(result[i].artist);
+    if (!prevKey || !curKey || curKey !== prevKey) continue;
+
+    // 1) Tenta trocar com o próximo item à frente que não colida nem com prevKey nem com vizinhos
+    let swapIdx = -1;
+    for (let j = i + 1; j < result.length; j++) {
+      const candKey = normalizeArtistKey(result[j].artist);
+      if (candKey === prevKey) continue;
+      const nextAfterI = i + 1 < result.length ? normalizeArtistKey(result[i + 1].artist) : "";
+      const prevBeforeJ = normalizeArtistKey(result[j - 1].artist);
+      const nextAfterJ = j + 1 < result.length ? normalizeArtistKey(result[j + 1].artist) : "";
+      if (
+        (j === i + 1 || candKey !== nextAfterI) &&
+        curKey !== prevBeforeJ &&
+        curKey !== nextAfterJ
+      ) {
+        swapIdx = j;
+        break;
+      }
+    }
+
+    // 2) Fallback: qualquer item à frente com artista diferente de prevKey
+    if (swapIdx === -1) {
+      for (let j = i + 1; j < result.length; j++) {
+        if (normalizeArtistKey(result[j].artist) !== prevKey) {
+          swapIdx = j;
+          break;
+        }
+      }
+    }
+
+    // 3) Fallback para o fim da lista: tenta inserir em uma lacuna anterior sem criar nova colisão
+    if (swapIdx !== -1) {
+      [result[i], result[swapIdx]] = [result[swapIdx], result[i]];
+    } else if (i > 1) {
+      for (let j = 1; j < i; j++) {
+        const leftKey = normalizeArtistKey(result[j - 1].artist);
+        const rightKey = normalizeArtistKey(result[j].artist);
+        if (leftKey !== curKey && rightKey !== curKey) {
+          const [moved] = result.splice(i, 1);
+          result.splice(j, 0, moved);
+          break;
+        }
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * True Unbiased Smart Shuffle (Item 1.4):
+ * Combina Fisher-Yates imparcial, espalhamento anti-cluster de artista e
+ * penalidade suave para faixas reproduzidas nos últimos 60 minutos.
+ */
+export function smartShuffleTracks(
+  tracks: Track[],
+  options: SmartShuffleOptions = {}
+): Track[] {
+  const {
+    seedArtist = null,
+    recentTrackIds,
+    smartSpread = true,
+    rng = Math.random,
+  } = options;
+
+  if (tracks.length <= 1) return [...tracks];
+  if (!smartSpread) {
+    return shuffleArray(tracks, rng);
+  }
+
+  const seedArtistKey = normalizeArtistKey(seedArtist);
+  const recentSet =
+    recentTrackIds instanceof Set
+      ? recentTrackIds
+      : Array.isArray(recentTrackIds) && recentTrackIds.length > 0
+      ? new Set(recentTrackIds)
+      : null;
+
+  if (recentSet && recentSet.size > 0) {
+    const fresh: Track[] = [];
+    const recent: Track[] = [];
+    for (const track of tracks) {
+      if (recentSet.has(track.id)) {
+        recent.push(track);
+      } else {
+        fresh.push(track);
+      }
+    }
+
+    if (fresh.length > 0 && recent.length > 0) {
+      const spreadFresh = spreadByArtist(fresh, seedArtistKey, rng);
+      const boundaryKey = normalizeArtistKey(spreadFresh[spreadFresh.length - 1].artist);
+      const spreadRecent = spreadByArtist(recent, boundaryKey, rng);
+      return [...spreadFresh, ...spreadRecent];
+    }
+  }
+
+  return spreadByArtist(tracks, seedArtistKey, rng);
 }
 
 export const SESSION_STORAGE_KEY = "tetplayer_player_session";
@@ -151,7 +348,15 @@ export function createInitialQueueState(): QueueState {
 export function playerReducer(state: QueueState, action: QueueAction): QueueState {
   switch (action.type) {
     case "PLAY_TRACK_WITH_QUEUE": {
-      const { track, queue, index, preserveExistingCount = 0, preservedOriginalQueue } = action.payload;
+      const {
+        track,
+        queue,
+        index,
+        preserveExistingCount = 0,
+        preservedOriginalQueue,
+        smartShuffle = true,
+        recentTrackIds,
+      } = action.payload;
       const originalQueue = preservedOriginalQueue ? [...preservedOriginalQueue] : [...queue];
 
       if (state.isShuffle) {
@@ -170,7 +375,11 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
           if (validIdx >= preserveExistingCount) {
             const relIdx = validIdx - preserveExistingCount;
             const otherNew = newPart.filter((_, i) => i !== relIdx);
-            const shuffledNew = shuffleArray(otherNew);
+            const shuffledNew = smartShuffleTracks(otherNew, {
+              seedArtist: selected.artist,
+              recentTrackIds,
+              smartSpread: smartShuffle,
+            });
             return {
               ...state,
               currentTrack: selected,
@@ -179,10 +388,18 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
               currentQueueIndex: preserveExistingCount,
             };
           } else {
+            const tailArtist = existingPart[existingPart.length - 1]?.artist ?? null;
             return {
               ...state,
               currentTrack: selected,
-              activeQueue: [...existingPart, ...shuffleArray(newPart)],
+              activeQueue: [
+                ...existingPart,
+                ...smartShuffleTracks(newPart, {
+                  seedArtist: tailArtist,
+                  recentTrackIds,
+                  smartSpread: smartShuffle,
+                }),
+              ],
               originalQueue,
               currentQueueIndex: validIdx,
             };
@@ -190,7 +407,11 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
         }
 
         const others = queue.filter((_, i) => i !== validIdx);
-        const shuffledOthers = shuffleArray(others);
+        const shuffledOthers = smartShuffleTracks(others, {
+          seedArtist: selected.artist,
+          recentTrackIds,
+          smartSpread: smartShuffle,
+        });
 
         return {
           ...state,
@@ -304,6 +525,8 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
 
     case "TOGGLE_SHUFFLE": {
       const nextShuffle = !state.isShuffle;
+      const smartShuffle = action.payload?.smartShuffle ?? true;
+      const recentTrackIds = action.payload?.recentTrackIds;
 
       if (nextShuffle) {
         const originalQueue =
@@ -314,7 +537,11 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
             state.currentQueueIndex >= 0 ? state.currentQueueIndex : 0;
           const current = state.activeQueue[currentIdx];
           const others = state.activeQueue.filter((_, i) => i !== currentIdx);
-          const shuffledOthers = shuffleArray(others);
+          const shuffledOthers = smartShuffleTracks(others, {
+            seedArtist: current?.artist ?? null,
+            recentTrackIds,
+            smartSpread: smartShuffle,
+          });
 
           return {
             ...state,
@@ -356,7 +583,7 @@ export function playerReducer(state: QueueState, action: QueueAction): QueueStat
 
     case "SET_SHUFFLE": {
       if (state.isShuffle === action.payload) return state;
-      return playerReducer(state, { type: "TOGGLE_SHUFFLE" });
+      return playerReducer(state, { type: "TOGGLE_SHUFFLE", payload: action.options });
     }
 
     case "CYCLE_REPEAT_MODE": {

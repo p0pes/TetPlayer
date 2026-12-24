@@ -38,8 +38,10 @@ import { PlaybackProgressProvider } from "./PlaybackProgressContext";
 import { playerReducer, createInitialQueueState, SESSION_STORAGE_KEY, StoredSessionData } from "./playerReducer";
 import { TrackContextMenu, ContextMenuPosition } from "../components/ContextMenu/TrackContextMenu";
 import { SettingsService, AccentTheme } from "../services/settings";
+import { filterPureMusicTracks } from "../services/musicFilter";
 import { NetworkService } from "../services/network";
 import { DownloadsService } from "../services/downloads";
+import { DiscordRpcService } from "../services/discordRpc";
 import {
   MobileHubInfo,
   MobileHubService,
@@ -976,6 +978,9 @@ export function PlayerProvider({
     if (mainScrollRef.current) {
       playlistScrollPosRef.current = mainScrollRef.current.scrollTop;
     }
+    if (nowPlayingMediaMode === "vinyl") {
+      setNowPlayingMediaMode("music");
+    }
     setNowPlayingTabState(tab);
     setIsNowPlayingOpen(true);
     setShowLyrics(tab === "lyrics");
@@ -1009,7 +1014,11 @@ export function PlayerProvider({
   }
 
   function toggleShowLyrics() {
-    if ((isNowPlayingOpen || showLyrics) && nowPlayingTab === "lyrics") {
+    if (
+      (isNowPlayingOpen || showLyrics) &&
+      nowPlayingTab === "lyrics" &&
+      nowPlayingMediaMode !== "vinyl"
+    ) {
       closeNowPlaying();
     } else {
       openNowPlaying("lyrics");
@@ -1017,7 +1026,11 @@ export function PlayerProvider({
   }
 
   function toggleShowQueue() {
-    if ((isNowPlayingOpen || showLyrics) && nowPlayingTab === "queue") {
+    if (
+      (isNowPlayingOpen || showLyrics) &&
+      nowPlayingTab === "queue" &&
+      nowPlayingMediaMode !== "vinyl"
+    ) {
       closeNowPlaying();
     } else {
       openNowPlaying("queue");
@@ -1029,9 +1042,33 @@ export function PlayerProvider({
   const isFetchingRadioRef = useRef(false);
   const fetchedRadioForTrackIdRef = useRef<string | null>(null);
   const radioRequestIdRef = useRef(0);
+  // Janela móvel em memória (60 min) para penalidade de recém-ouvidas no Smart Shuffle (Item 1.4)
+  const recentlyPlayedMapRef = useRef<Map<string, number>>(new Map());
+
+  function getRecentlyPlayedIds(): string[] {
+    const now = Date.now();
+    const cutoff = now - 60 * 60 * 1000;
+    const recent: string[] = [];
+    for (const [id, playedAt] of recentlyPlayedMapRef.current.entries()) {
+      if (playedAt >= cutoff) {
+        recent.push(id);
+      } else {
+        recentlyPlayedMapRef.current.delete(id);
+      }
+    }
+    return recent;
+  }
 
   // Registrar reprodução no SQLite para o Resumo Musical (#81)
   function recordTrackPlayed(track: Track) {
+    if (track?.id) {
+      recentlyPlayedMapRef.current.delete(track.id);
+      recentlyPlayedMapRef.current.set(track.id, Date.now());
+      if (recentlyPlayedMapRef.current.size > 200) {
+        const oldestKey = recentlyPlayedMapRef.current.keys().next().value;
+        if (oldestKey) recentlyPlayedMapRef.current.delete(oldestKey);
+      }
+    }
     invoke("record_track_played", { track }).catch((err) => {
       console.warn("Erro ao registrar reprodução no SQLite:", err);
     });
@@ -1067,6 +1104,8 @@ export function PlayerProvider({
     radioRequestIdRef.current += 1;
 
     const enqueueMode = SettingsService.getSetting("playlistEnqueueMode");
+    const smartShuffle = SettingsService.getSetting("smartShuffleEnabled");
+    const recentTrackIds = smartShuffle ? getRecentlyPlayedIds() : undefined;
     if (enqueueMode === "append" && activeQueueRef.current.length > 0) {
       const existingQueue = activeQueueRef.current;
       const existingIds = new Set(existingQueue.map((e) => e.id));
@@ -1082,6 +1121,8 @@ export function PlayerProvider({
           index: targetIndex >= 0 ? targetIndex : index,
           preserveExistingCount: existingQueue.length,
           preservedOriginalQueue,
+          smartShuffle,
+          recentTrackIds,
         },
       });
     } else {
@@ -1100,7 +1141,7 @@ export function PlayerProvider({
       }
       dispatchQueue({
         type: "PLAY_TRACK_WITH_QUEUE",
-        payload: { track, queue, index },
+        payload: { track, queue, index, smartShuffle, recentTrackIds },
       });
     }
 
@@ -1137,7 +1178,14 @@ export function PlayerProvider({
   }, [dismissQueueUndo, loadTrackWithCounterpart]);
 
   function toggleShuffle() {
-    dispatchQueue({ type: "TOGGLE_SHUFFLE" });
+    const smartShuffle = SettingsService.getSetting("smartShuffleEnabled");
+    dispatchQueue({
+      type: "TOGGLE_SHUFFLE",
+      payload: {
+        smartShuffle,
+        recentTrackIds: smartShuffle ? getRecentlyPlayedIds() : undefined,
+      },
+    });
   }
 
   function cycleRepeatMode() {
@@ -1293,15 +1341,19 @@ export function PlayerProvider({
       const reqId = ++radioRequestIdRef.current;
       isFetchingRadioRef.current = true;
       fetchedRadioForTrackIdRef.current = lastTrack.id;
-      invoke<Track[]>("get_radio_tracks", { videoId: lastTrack.id })
-        .then((radioTracks) => {
+      const pureMusicOnly = SettingsService.getSetting("pureMusicMode");
+      invoke<Track[]>("get_radio_tracks", { videoId: lastTrack.id, pureMusicOnly })
+        .then((rawRadioTracks) => {
           if (
             reqId !== radioRequestIdRef.current ||
             currentTrackRef.current?.id !== lastTrack.id
           ) {
             return;
           }
-          if (radioTracks && radioTracks.length > 0) {
+          const radioTracks = pureMusicOnly
+            ? filterPureMusicTracks(rawRadioTracks || [])
+            : rawRadioTracks || [];
+          if (radioTracks.length > 0) {
             const existingIds = new Set(activeQueueRef.current.map((t) => t.id));
             const uniqueNew = radioTracks.filter((t) => !existingIds.has(t.id));
             if (uniqueNew.length === 0) return;
@@ -1447,15 +1499,19 @@ export function PlayerProvider({
     }
     playTrackWithQueue(track, [track], 0);
     const reqId = ++radioRequestIdRef.current;
-    invoke<Track[]>("get_radio_tracks", { videoId: track.id })
-      .then((radioTracks) => {
+    const pureMusicOnly = SettingsService.getSetting("pureMusicMode");
+    invoke<Track[]>("get_radio_tracks", { videoId: track.id, pureMusicOnly })
+      .then((rawRadioTracks) => {
         if (
           reqId !== radioRequestIdRef.current ||
           currentTrackRef.current?.id !== track.id
         ) {
           return;
         }
-        if (radioTracks && radioTracks.length > 0) {
+        const radioTracks = pureMusicOnly
+          ? filterPureMusicTracks(rawRadioTracks || [])
+          : rawRadioTracks || [];
+        if (radioTracks.length > 0) {
           dispatchQueue({
             type: "APPEND_RADIO_TRACKS",
             payload: { tracks: radioTracks },
@@ -1534,6 +1590,62 @@ export function PlayerProvider({
     onSeekTo: (sec) => seekTo(sec),
   });
 
+  // Discord Rich Presence Nativo (Item 6.1 — zero polling de 80ms; sincroniza apenas em eventos reais)
+  const roundedDurationForRpc = duration > 1 ? Math.round(duration) : 0;
+  useEffect(() => {
+    const effectiveDur =
+      roundedDurationForRpc > 0
+        ? roundedDurationForRpc
+        : currentTrack?.duration_seconds ?? 0;
+    void DiscordRpcService.syncPresence({
+      track: currentTrack,
+      isPlaying,
+      elapsedSeconds: getExactPlaybackTime(),
+      durationSeconds: effectiveDur,
+    });
+  }, [currentTrack, isPlaying, roundedDurationForRpc, getExactPlaybackTime]);
+
+  useEffect(() => {
+    const unsubSync = subscribePlaybackSync((ev) => {
+      if (ev.type === "seek") {
+        const track = currentTrackRef.current;
+        const effectiveDur =
+          durationRef.current > 0
+            ? durationRef.current
+            : track?.duration_seconds ?? 0;
+        void DiscordRpcService.syncPresence({
+          track,
+          isPlaying: ev.isPlaying,
+          elapsedSeconds: ev.time,
+          durationSeconds: effectiveDur,
+          force: true,
+        });
+      }
+    });
+
+    const unsubSettings = SettingsService.subscribe((_settings, keyChanged) => {
+      if (!keyChanged || keyChanged === "discordRpcEnabled" || keyChanged === "discordClientId") {
+        const track = currentTrackRef.current;
+        const effectiveDur =
+          durationRef.current > 0
+            ? durationRef.current
+            : track?.duration_seconds ?? 0;
+        void DiscordRpcService.syncPresence({
+          track,
+          isPlaying: isPlayingStateRef.current,
+          elapsedSeconds: getExactPlaybackTime(),
+          durationSeconds: effectiveDur,
+          force: true,
+        });
+      }
+    });
+
+    return () => {
+      unsubSync();
+      unsubSettings();
+    };
+  }, [subscribePlaybackSync, getExactPlaybackTime]);
+
   // Atalhos Globais de Teclado
   useKeyboardShortcuts({
     togglePlayPause: handleTogglePlayPause,
@@ -1549,6 +1661,7 @@ export function PlayerProvider({
     toggleMiniPlayer,
     isNowPlayingOpen,
     nowPlayingTab,
+    isVinylMode: nowPlayingMediaMode === "vinyl",
     toggleNowPlaying,
     openNowPlaying,
     closeNowPlaying,
@@ -1834,15 +1947,19 @@ export function PlayerProvider({
         const reqId = ++radioRequestIdRef.current;
         isFetchingRadioRef.current = true;
         fetchedRadioForTrackIdRef.current = seedTrack.id;
-        invoke<Track[]>("get_radio_tracks", { videoId: seedTrack.id })
-          .then((radioTracks) => {
+        const pureMusicOnly = SettingsService.getSetting("pureMusicMode");
+        invoke<Track[]>("get_radio_tracks", { videoId: seedTrack.id, pureMusicOnly })
+          .then((rawRadioTracks) => {
             if (
               reqId !== radioRequestIdRef.current ||
               currentTrackRef.current?.id !== expectedCurrentId
             ) {
               return;
             }
-            if (radioTracks && radioTracks.length > 0) {
+            const radioTracks = pureMusicOnly
+              ? filterPureMusicTracks(rawRadioTracks || [])
+              : rawRadioTracks || [];
+            if (radioTracks.length > 0) {
               dispatchQueue({
                 type: "APPEND_RADIO_TRACKS",
                 payload: { tracks: radioTracks },

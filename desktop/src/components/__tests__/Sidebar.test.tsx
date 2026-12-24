@@ -150,5 +150,10 @@ describe("Sidebar Navigation & Unified Collection", () => {
     });
     fireEvent.click(quickPlayBtn);
     expect(handlePlayAlbumQuick).toHaveBeenCalledTimes(1);
+
+    // Verifica camada não-interativa de Ambient Sidebar & Edge Glow (Item 2.6)
+    const glowLayer = screen.getByTestId("ambient-sidebar-glow-layer");
+    expect(glowLayer).toHaveAttribute("aria-hidden", "true");
+    expect(glowLayer.className).toContain("pointer-events-none");
   });
 });

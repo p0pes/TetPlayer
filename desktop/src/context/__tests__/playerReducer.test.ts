@@ -4,6 +4,8 @@ import {
   createInitialQueueState,
   QueueState,
   SESSION_STORAGE_KEY,
+  smartShuffleTracks,
+  normalizeArtistKey,
 } from "../playerReducer";
 import { Track } from "../../types";
 
@@ -261,5 +263,71 @@ describe("playerReducer (FSM da Fila e Reprodução)", () => {
     expect(nextState.currentQueueIndex).toBe(2);
     expect(nextState.currentTrack?.id).toBe("3");
     expect(nextState.activeQueue).toHaveLength(5);
+  });
+
+  it("aplica Smart Shuffle anti-cluster (Item 1.4) evitando artistas colados e penalizando faixas recém-ouvidas", () => {
+    expect(normalizeArtistKey("MIMI (feat. Kasane Teto)")).toBe("mimi");
+    expect(normalizeArtistKey("MIMI, Hatsune Miku")).toBe("mimi");
+
+    const catalog: Track[] = [
+      { id: "m1", title: "M1", artist: "MIMI" },
+      { id: "m2", title: "M2", artist: "MIMI (feat. Kasane Teto)" },
+      { id: "m3", title: "M3", artist: "MIMI" },
+      { id: "d1", title: "D1", artist: "DECO*27" },
+      { id: "d2", title: "D2", artist: "DECO*27" },
+      { id: "d3", title: "D3", artist: "DECO*27" },
+      { id: "a1", title: "A1", artist: "Ado" },
+      { id: "a2", title: "A2", artist: "Ado" },
+      { id: "y1", title: "Y1", artist: "YOASOBI" },
+    ];
+
+    // PRNG determinístico simples (LCG) para reproduzibilidade 100%
+    let seed = 42;
+    const rng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    const spread = smartShuffleTracks(catalog, {
+      seedArtist: "MIMI",
+      smartSpread: true,
+      rng,
+    });
+
+    // Permutação exata (nenhuma perda ou duplicação)
+    expect(spread).toHaveLength(catalog.length);
+    expect(new Set(spread.map((t) => t.id)).size).toBe(catalog.length);
+
+    // Primeira faixa não repete o artista semente ("mimi")
+    expect(normalizeArtistKey(spread[0].artist)).not.toBe("mimi");
+
+    // Zero faixas adjacentes do mesmo artista principal
+    for (let i = 1; i < spread.length; i++) {
+      expect(normalizeArtistKey(spread[i].artist)).not.toBe(
+        normalizeArtistKey(spread[i - 1].artist)
+      );
+    }
+
+    // Faixas ouvidas nos últimos 60 minutos vão para o final após as inéditas
+    const withRecent = smartShuffleTracks(catalog, {
+      seedArtist: "YOASOBI",
+      recentTrackIds: ["m1", "d1"],
+      smartSpread: true,
+      rng,
+    });
+    expect(withRecent).toHaveLength(catalog.length);
+    const tailIds = new Set(withRecent.slice(-2).map((t) => t.id));
+    expect(tailIds).toEqual(new Set(["m1", "d1"]));
+  });
+
+  it("degrada com segurança para Fisher-Yates puro em álbum de artista único", () => {
+    const album: Track[] = [
+      { id: "t1", title: "Faixa 1", artist: "Daft Punk" },
+      { id: "t2", title: "Faixa 2", artist: "Daft Punk" },
+      { id: "t3", title: "Faixa 3", artist: "Daft Punk" },
+    ];
+    const res = smartShuffleTracks(album, { seedArtist: "Daft Punk", smartSpread: true });
+    expect(res).toHaveLength(3);
+    expect(new Set(res.map((t) => t.id))).toEqual(new Set(["t1", "t2", "t3"]));
   });
 });

@@ -156,6 +156,8 @@ export interface AppSettings {
   crossfadeSeconds: number; // 0 a 12s
   isAutoplayRadio: boolean;
   normalizeVolume: boolean;
+  smartShuffleEnabled: boolean; // Item 1.4: True Unbiased Smart Shuffle (anti-cluster de artista)
+  pureMusicMode: boolean; // Item 5.6: Modo "100% Música" (anti-podcast/shorts/compilações)
   playlistEnqueueMode: PlaylistEnqueueMode;
   audioOutputDeviceId: string; // "" = padrão do sistema
 
@@ -167,16 +169,19 @@ export interface AppSettings {
   reducedMotion: boolean;
   romajiLyricsEnabled: boolean;
   lyricsFontSize: LyricsFontSize;
-  estimatedLyricsSyncEnabled: boolean;
 
   // Aba 4: Sistema & Janela
   closeAction: CloseAction;
+  discordRpcEnabled: boolean;
+  discordClientId: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   crossfadeSeconds: 3,
   isAutoplayRadio: true,
   normalizeVolume: false,
+  smartShuffleEnabled: true,
+  pureMusicMode: false,
   playlistEnqueueMode: "replace",
   audioOutputDeviceId: "",
   accentTheme: "ruby",
@@ -186,8 +191,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   reducedMotion: false,
   romajiLyricsEnabled: false,
   lyricsFontSize: "md",
-  estimatedLyricsSyncEnabled: true,
   closeAction: "tray",
+  discordRpcEnabled: true,
+  discordClientId: "",
 };
 
 const SETTINGS_STORAGE_KEY = "tetplayer_app_settings";
@@ -226,6 +232,7 @@ export const SettingsService = {
       if (parsed.visualizerStyle === "wave") {
         parsed.visualizerStyle = "blocks";
       }
+      delete parsed.coverDisplayMode;
       cachedRawSettings = saved;
       const merged: AppSettings = { ...DEFAULT_SETTINGS, ...parsed };
       cachedSettingsObj = merged;
@@ -241,7 +248,7 @@ export const SettingsService = {
 
   updateSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
     const current = this.getSettings();
-    const updated = { ...current, [key]: value };
+    const updated: AppSettings = { ...current, [key]: value };
     const serialized = JSON.stringify(updated);
     cachedRawSettings = serialized;
     cachedSettingsObj = updated;
@@ -325,8 +332,14 @@ export const SettingsService = {
     root.style.setProperty("--accent-gradient-to", palette.gradientTo);
 
     // Intensidade da Aurora Boreal (0% a 100%)
-    const opacityMultiplier = Math.max(0, Math.min(100, settings.auroraGlowIntensity)) / 100;
+    const clampedAurora = Math.max(0, Math.min(100, settings.auroraGlowIntensity));
+    const opacityMultiplier = clampedAurora / 100;
     root.style.setProperty("--aurora-glow-multiplier", String(opacityMultiplier));
+    if (clampedAurora === 0) {
+      root.setAttribute("data-aurora-zero", "true");
+    } else {
+      root.removeAttribute("data-aurora-zero");
+    }
 
     // Modo Movimento Reduzido
     if (settings.reducedMotion) {

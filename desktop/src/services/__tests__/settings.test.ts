@@ -79,4 +79,22 @@ describe("SettingsService", () => {
     SettingsService.applyChameleonTokens(customTokens);
     expect(SettingsService.getActiveChameleonTokens()).toEqual(customTokens);
   });
+
+  it("persiste smartShuffleEnabled (1.4), pureMusicMode (5.6) e marca data-aurora-zero no DOM em 0% (2.6)", () => {
+    expect(SettingsService.getSetting("smartShuffleEnabled")).toBe(true);
+    expect(SettingsService.getSetting("pureMusicMode")).toBe(false);
+
+    SettingsService.updateSetting("smartShuffleEnabled", false);
+    SettingsService.updateSetting("pureMusicMode", true);
+    expect(SettingsService.getSetting("smartShuffleEnabled")).toBe(false);
+    expect(SettingsService.getSetting("pureMusicMode")).toBe(true);
+
+    SettingsService.updateSetting("auroraGlowIntensity", 0);
+    expect(document.documentElement.style.getPropertyValue("--aurora-glow-multiplier")).toBe("0");
+    expect(document.documentElement.getAttribute("data-aurora-zero")).toBe("true");
+
+    SettingsService.updateSetting("auroraGlowIntensity", 75);
+    expect(document.documentElement.style.getPropertyValue("--aurora-glow-multiplier")).toBe("0.75");
+    expect(document.documentElement.hasAttribute("data-aurora-zero")).toBe(false);
+  });
 });

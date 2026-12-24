@@ -1,16 +1,8 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Track, LyricsData, LyricLine } from "../types";
 import { retryWithBackoff } from "../services/network";
 import { SettingsService } from "../services/settings";
-import {
-  buildEstimatedLyricLines,
-  clearLyricsCalibration,
-  EstimatedLyricLine,
-  getLyricsCalibration,
-  LyricsCalibration,
-  saveLyricsCalibration,
-} from "../services/estimatedLyrics";
 
 export const MAX_LYRICS_CACHE_ENTRIES = 80;
 const globalLyricsCache = new Map<string, LyricsData>();
@@ -47,7 +39,6 @@ export function setCachedLyrics(trackId: string, data: LyricsData): void {
   if (globalLyricsCache.has(trackId)) {
     globalLyricsCache.delete(trackId);
   } else if (globalLyricsCache.size >= MAX_LYRICS_CACHE_ENTRIES) {
-    // Evicção da entrada mais antiga (FIFO / LRU)
     const oldestKey = globalLyricsCache.keys().next().value;
     if (oldestKey) {
       globalLyricsCache.delete(oldestKey);
@@ -94,8 +85,7 @@ export function formatTime(seconds: number): string {
 }
 
 /**
- * Curva de amortecimento cinético cúbico (Spring Ease-Out Damping estilo Apple Music).
- * Proporciona aceleração responsiva inicial e frenagem orgânica e sedosa ao se aproximar da estrofe.
+ * Curva de amortecimento cúbico contínuo sem overshoot (deslizamento suave e linear na desaceleração).
  */
 export function kineticEaseOut(t: number): number {
   const p = 1 - Math.max(0, Math.min(1, t));
@@ -103,9 +93,7 @@ export function kineticEaseOut(t: number): number {
 }
 
 /**
- * Curva de amortecimento cinético com suave overshoot elástico (Spring Bounce Easing).
- * Simula uma física de mola fluida que avança com aceleração orgânica, realiza um leve
- * overshoot elástico (~2.6%) e assenta suavemente no centro da linha ativa.
+ * Curva elástica legada preservada para compatibilidade de utilitários/testes.
  */
 export function kineticSpringBounce(t: number): number {
   const clamped = Math.max(0, Math.min(1, t));
@@ -118,15 +106,13 @@ export function kineticSpringBounce(t: number): number {
 
 /**
  * Calcula a duração ideal (ms) baseada na distância física em pixels do scroll.
- * - Passagem contígua de estrofe (~40 a 90px): ~340ms a 420ms
- * - Salto longo por seek ou clique direto (> 400px): ~500ms a 750ms com aceleração proporcional
  */
 export function calculateScrollDuration(distance: number, isDirectSeek: boolean): number {
   const absDist = Math.abs(distance);
   if (isDirectSeek) {
     return Math.min(800, Math.max(400, 360 + Math.sqrt(absDist) * 10));
   }
-  return Math.min(520, Math.max(340, 300 + Math.sqrt(absDist) * 8));
+  return Math.min(540, Math.max(380, 330 + Math.sqrt(absDist) * 8));
 }
 
 export function parseLrc(lrcText: string): LyricLine[] {
@@ -140,7 +126,6 @@ export function parseLrc(lrcText: string): LyricLine[] {
     if (matches.length === 0) continue;
 
     const rawText = line.replace(timeRegex, "").trim();
-    // Se a linha possuir marcador de tempo mas sem texto (pausa instrumental), usa o símbolo musical ♪
     const text = rawText || "♪";
 
     for (const match of matches) {
@@ -158,8 +143,6 @@ export function parseLrc(lrcText: string): LyricLine[] {
 interface UseLyricsProps {
   currentTrack: Track | null;
   currentTime: number;
-  duration?: number;
-  estimatedSyncEnabled?: boolean;
   isNowPlayingOpen: boolean;
   nowPlayingTab: "queue" | "lyrics";
   showLyrics: boolean;
@@ -168,8 +151,6 @@ interface UseLyricsProps {
 export function useLyrics({
   currentTrack,
   currentTime,
-  duration,
-  estimatedSyncEnabled = true,
   isNowPlayingOpen,
   nowPlayingTab,
   showLyrics,
@@ -181,11 +162,11 @@ export function useLyrics({
   const [retryCount, setRetryCount] = useState(0);
   const [activeLyricIndex, setActiveLyricIndex] = useState<number>(-1);
   const [isUserScrolledAway, setIsUserScrolledAway] = useState(false);
-  const [calibration, setCalibration] = useState<LyricsCalibration | null>(() =>
-    currentTrack?.id ? getLyricsCalibration(currentTrack.id) : null
-  );
+
+  const forceRefreshRef = useRef(false);
 
   const retryLyrics = useCallback(() => {
+    forceRefreshRef.current = true;
     setRetryCount((c) => c + 1);
   }, []);
 
@@ -194,11 +175,6 @@ export function useLyrics({
   const userScrollingLyricsRef = useRef(false);
   const userScrollTimeoutRef = useRef<number | null>(null);
   const lastActiveIndexRef = useRef<number>(-1);
-
-  // Carrega calibração salva (âncora/offset) ao trocar de faixa
-  useEffect(() => {
-    setCalibration(currentTrack?.id ? getLyricsCalibration(currentTrack.id) : null);
-  }, [currentTrack?.id]);
 
   // Carregamento de Letras Sincronizadas com Resiliência e Cache Global
   useEffect(() => {
@@ -214,7 +190,10 @@ export function useLyrics({
     }
 
     const trackId = currentTrack.id;
-    const cached = retryCount === 0 ? getCachedLyrics(trackId) : null;
+    const shouldForceRefresh = forceRefreshRef.current;
+    forceRefreshRef.current = false;
+
+    const cached = !shouldForceRefresh ? getCachedLyrics(trackId) : null;
     if (cached) {
       setLyricsData(cached);
       if (cached.synced) {
@@ -237,6 +216,7 @@ export function useLyrics({
         artist: currentTrack.artist,
         videoId: currentTrack.id,
         durationSeconds: currentTrack.duration_seconds ?? null,
+        forceRefresh: shouldForceRefresh,
       })
     )
       .then((data) => {
@@ -264,41 +244,16 @@ export function useLyrics({
     };
   }, [currentTrack?.id, retryCount]);
 
-  // Duração arredondada (estável fora dos ticks de 80ms) para linha do tempo estimada
-  const rawDuration =
-    duration && Number.isFinite(duration) && duration > 0
-      ? duration
-      : currentTrack?.duration_seconds && currentTrack.duration_seconds > 0
-      ? currentTrack.duration_seconds
-      : 0;
-  const roundedDuration = rawDuration > 0 ? Math.round(rawDuration) : 0;
-
-  const canUseEstimatedSync =
-    Boolean(estimatedSyncEnabled) &&
-    parsedLyrics.length === 0 &&
-    Boolean(lyricsData?.plain) &&
-    roundedDuration >= 10;
-
-  const estimatedLyrics = useMemo<EstimatedLyricLine[]>(() => {
-    if (!canUseEstimatedSync || !lyricsData?.plain) return [];
-    return buildEstimatedLyricLines(lyricsData.plain, roundedDuration, calibration);
-  }, [canUseEstimatedSync, lyricsData?.plain, roundedDuration, calibration]);
-
-  const isEstimatedSync = canUseEstimatedSync && estimatedLyrics.length > 0;
-  const effectiveLyrics: EstimatedLyricLine[] = isEstimatedSync
-    ? estimatedLyrics
-    : parsedLyrics;
-
-  // Sincronização da Linha Ativa das Letras (real ou estimada)
+  // Sincronização da Linha Ativa (apenas quando há letra sincronizada real)
   useEffect(() => {
-    if (effectiveLyrics.length === 0) {
+    if (parsedLyrics.length === 0) {
       setActiveLyricIndex(-1);
       return;
     }
 
     let activeIdx = -1;
-    for (let i = 0; i < effectiveLyrics.length; i++) {
-      if (currentTime >= effectiveLyrics[i].time) {
+    for (let i = 0; i < parsedLyrics.length; i++) {
+      if (currentTime >= parsedLyrics[i].time) {
         activeIdx = i;
       } else {
         break;
@@ -306,45 +261,67 @@ export function useLyrics({
     }
 
     setActiveLyricIndex((prev) => (prev === activeIdx ? prev : activeIdx));
-  }, [currentTime, effectiveLyrics]);
+  }, [currentTime, parsedLyrics]);
 
   const [isFastScrolling, setIsFastScrolling] = useState(false);
   const rafIdRef = useRef<number | null>(null);
   const seekDebounceTimerRef = useRef<number | null>(null);
   const isProgrammaticScrollRef = useRef(false);
+  const programmaticScrollGenRef = useRef(0);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
   const suppressNextAutoScrollRef = useRef(false);
 
-  // Motor de Interpolação Cinética Baseada em Física (Item 3.3)
+  // Motor de Deslizamento Contínuo Suave (sem overshoot/pop vertical)
   const scrollToTargetKinetic = useCallback((targetScroll: number, isDirectSeek: boolean) => {
     const container = lyricsContainerRef.current;
     if (!container) return;
 
+    // Cancela qualquer animação ou timeout de guarda anterior para evitar race condition em versos rápidos
+    const myGen = ++programmaticScrollGenRef.current;
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
+    }
+    if (programmaticScrollTimeoutRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimeoutRef.current);
+      programmaticScrollTimeoutRef.current = null;
     }
 
     const startScroll = container.scrollTop;
     const distance = targetScroll - startScroll;
 
-    // Se a distância for imperceptível, aplica diretamente
+    const releaseProgrammaticGuard = () => {
+      programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+        if (programmaticScrollGenRef.current === myGen) {
+          isProgrammaticScrollRef.current = false;
+          programmaticScrollTimeoutRef.current = null;
+        }
+      }, 160);
+    };
+
     if (Math.abs(distance) < 2) {
-      container.scrollTop = targetScroll;
+      if (Math.abs(distance) >= 0.5) {
+        isProgrammaticScrollRef.current = true;
+        container.scrollTop = targetScroll;
+        releaseProgrammaticGuard();
+      } else {
+        isProgrammaticScrollRef.current = false;
+      }
       setIsFastScrolling(false);
       return;
     }
 
-    // Respeita modo de redução de movimento para conforto e economia de bateria
     const isReduced = SettingsService.getSetting("reducedMotion");
     if (isReduced) {
+      isProgrammaticScrollRef.current = true;
       container.scrollTop = targetScroll;
       setIsFastScrolling(false);
+      releaseProgrammaticGuard();
       return;
     }
 
     const duration = calculateScrollDuration(distance, isDirectSeek);
-    const isLargeJump = Math.abs(distance) > 220;
+    const isLargeJump = Math.abs(distance) > 260;
     if (isLargeJump) {
       setIsFastScrolling(true);
     }
@@ -353,13 +330,15 @@ export function useLyrics({
     isProgrammaticScrollRef.current = true;
 
     const step = (now: number) => {
+      if (programmaticScrollGenRef.current !== myGen) return;
+
       const elapsed = now - startTime;
       const progress = Math.min(1, elapsed / duration);
-      const ease = isDirectSeek ? kineticEaseOut(progress) : kineticSpringBounce(progress);
+      // Usa desaceleração cúbica contínua sem quique (zero pop visual)
+      const ease = kineticEaseOut(progress);
 
       container.scrollTop = startScroll + distance * ease;
 
-      // Desliga o motion soft blur na aproximação final (últimos 15% do curso)
       if (progress > 0.85 && isLargeJump) {
         setIsFastScrolling(false);
       }
@@ -370,20 +349,13 @@ export function useLyrics({
         container.scrollTop = targetScroll;
         rafIdRef.current = null;
         setIsFastScrolling(false);
-
-        if (programmaticScrollTimeoutRef.current) {
-          window.clearTimeout(programmaticScrollTimeoutRef.current);
-        }
-        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-          isProgrammaticScrollRef.current = false;
-        }, 120);
+        releaseProgrammaticGuard();
       }
     };
 
     rafIdRef.current = requestAnimationFrame(step);
   }, []);
 
-  // Cleanup de timers e frames ao desmontar
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) cancelAnimationFrame(rafIdRef.current);
@@ -393,7 +365,7 @@ export function useLyrics({
     };
   }, []);
 
-  // Autoscroll Cinético Suave e Estabilizado da Linha Ativa (Item 3.3)
+  // Autoscroll Contínuo da Linha Ativa
   useEffect(() => {
     const isLyricsActive = (isNowPlayingOpen && nowPlayingTab === "lyrics") || showLyrics;
     if (!isLyricsActive || activeLyricIndex === -1 || userScrollingLyricsRef.current) return;
@@ -422,22 +394,34 @@ export function useLyrics({
       }
     };
 
+    if (seekDebounceTimerRef.current !== null) {
+      window.clearTimeout(seekDebounceTimerRef.current);
+      seekDebounceTimerRef.current = null;
+    }
+
     if (isSeekJump) {
-      // Em saltos rápidos de seek / arrasto da barra, debounça micro-rolagens por 90ms para evitar trepidação
-      if (seekDebounceTimerRef.current !== null) {
-        window.clearTimeout(seekDebounceTimerRef.current);
-      }
       seekDebounceTimerRef.current = window.setTimeout(executeScroll, 90);
     } else {
-      // Na progressão contínua das estrofes, o scroll desliza imediatamente a 0ms
       executeScroll();
     }
-  }, [activeLyricIndex, isEstimatedSync, isNowPlayingOpen, nowPlayingTab, showLyrics, scrollToTargetKinetic]);
+  }, [activeLyricIndex, isNowPlayingOpen, nowPlayingTab, showLyrics, scrollToTargetKinetic]);
+
+  const recenterIfNotUserScrolling = useCallback(() => {
+    if (userScrollingLyricsRef.current) return;
+    if (activeLyricRef.current && lyricsContainerRef.current) {
+      const container = lyricsContainerRef.current;
+      const activeEl = activeLyricRef.current;
+      const targetScroll = Math.max(
+        0,
+        activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2
+      );
+      scrollToTargetKinetic(targetScroll, false);
+    }
+  }, [scrollToTargetKinetic]);
 
   function handleLyricsContainerScroll() {
     if (isProgrammaticScrollRef.current) return;
 
-    // Cancela qualquer animação cinética ativa se o usuário interagir manualmente
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = null;
@@ -485,9 +469,9 @@ export function useLyrics({
     onSeek(time);
 
     const targetIdx =
-      typeof lineIndex === "number" && lineIndex >= 0 && lineIndex < effectiveLyrics.length
+      typeof lineIndex === "number" && lineIndex >= 0 && lineIndex < parsedLyrics.length
         ? lineIndex
-        : effectiveLyrics.findIndex((l) => l.time === time);
+        : parsedLyrics.findIndex((l) => l.time === time);
     if (targetIdx !== -1) {
       suppressNextAutoScrollRef.current = true;
       lastActiveIndexRef.current = targetIdx;
@@ -507,83 +491,9 @@ export function useLyrics({
     }
   }
 
-  const calibrateAnchorAtLine = useCallback(
-    (lineIndex: number, time: number) => {
-      const trackId = currentTrack?.id;
-      if (!trackId || lineIndex < 0 || lineIndex >= estimatedLyrics.length) return;
-
-      const flooredTime = Math.max(0, Math.floor(time * 100) / 100);
-      const next: LyricsCalibration = {
-        anchorLineIndex: lineIndex,
-        anchorTime: flooredTime,
-        offsetSeconds: 0,
-      };
-      setCalibration(next);
-      saveLyricsCalibration(trackId, next);
-
-      userScrollingLyricsRef.current = false;
-      setIsUserScrolledAway(false);
-      if (userScrollTimeoutRef.current) window.clearTimeout(userScrollTimeoutRef.current);
-
-      suppressNextAutoScrollRef.current = true;
-      lastActiveIndexRef.current = lineIndex;
-      setActiveLyricIndex(lineIndex);
-
-      if (lyricsContainerRef.current) {
-        const container = lyricsContainerRef.current;
-        const lineElements = container.querySelectorAll<HTMLElement>("[data-lyric-time]");
-        const targetEl = lineElements[lineIndex];
-        if (targetEl) {
-          const targetScroll = Math.max(
-            0,
-            targetEl.offsetTop - container.clientHeight / 2 + targetEl.clientHeight / 2
-          );
-          scrollToTargetKinetic(targetScroll, true);
-        }
-      }
-    },
-    [currentTrack?.id, estimatedLyrics.length, scrollToTargetKinetic]
-  );
-
-  const nudgeSyncOffset = useCallback(
-    (deltaSeconds: number) => {
-      const trackId = currentTrack?.id;
-      if (!trackId) return;
-      setCalibration((prev) => {
-        const prevOffset = prev?.offsetSeconds ?? 0;
-        const nextOffset = Math.max(-30, Math.min(30, Math.round((prevOffset + deltaSeconds) * 10) / 10));
-        const next: LyricsCalibration = {
-          anchorLineIndex: prev?.anchorLineIndex,
-          anchorTime: prev?.anchorTime,
-          offsetSeconds: nextOffset,
-        };
-        saveLyricsCalibration(trackId, next);
-        return next;
-      });
-    },
-    [currentTrack?.id]
-  );
-
-  const resetCalibration = useCallback(() => {
-    const trackId = currentTrack?.id;
-    if (!trackId) return;
-    setCalibration(null);
-    clearLyricsCalibration(trackId);
-  }, [currentTrack?.id]);
-
-  const hasCalibration = Boolean(
-    calibration &&
-      (calibration.anchorLineIndex !== undefined || calibration.offsetSeconds !== 0)
-  );
-  const syncOffsetSeconds = calibration?.offsetSeconds ?? 0;
-
   return {
     lyricsData,
     parsedLyrics,
-    effectiveLyrics,
-    isEstimatedSync,
-    hasCalibration,
-    syncOffsetSeconds,
     isLoadingLyrics,
     lyricsError,
     activeLyricIndex,
@@ -593,10 +503,8 @@ export function useLyrics({
     activeLyricRef,
     handleLyricsContainerScroll,
     handleRecenterLyrics,
+    recenterIfNotUserScrolling,
     handleLyricClick,
-    calibrateAnchorAtLine,
-    nudgeSyncOffset,
-    resetCalibration,
     retryLyrics,
   };
 }

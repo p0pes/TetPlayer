@@ -102,7 +102,7 @@ export interface PlaybackStats {
 export type RepeatMode = "off" | "all" | "one";
 export type SleepTimerMode = "off" | "minutes" | "end_of_track";
 export type NowPlayingTab = "queue" | "lyrics";
-export type NowPlayingMediaMode = "music" | "video";
+export type NowPlayingMediaMode = "music" | "video" | "vinyl";
 export type ActiveTab = "library" | "search" | "stats";
 
 export interface PlaybackSyncEvent {

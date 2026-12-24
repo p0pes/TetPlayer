@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ListMusic,
   Maximize2,
@@ -9,13 +9,17 @@ import {
   Sliders,
   X,
 } from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
 import { usePlayer } from "../../context/PlayerContext";
-import { NowPlayingTab } from "../../types";
+import { NowPlayingMediaMode, NowPlayingTab } from "../../types";
 import { QueueView } from "../QueueView/QueueView";
 import { LyricsView } from "../LyricsView/LyricsView";
 import { SpectrumVisualizer } from "../Visualizer/SpectrumVisualizer";
 import { MotionCover } from "./MotionCover";
 import { NowPlayingVideo } from "./NowPlayingVideo";
+import { VinylStage } from "./VinylStage";
+
+const MEDIA_MODE_ORDER: NowPlayingMediaMode[] = ["music", "video", "vinyl"];
 
 export function NowPlayingDrawer() {
   const {
@@ -32,20 +36,23 @@ export function NowPlayingDrawer() {
     cycleCrossfade,
     isPlaying,
     togglePlayPause,
+    isMiniPlayer,
     isDrawerClosing,
     closeNowPlaying,
   } = usePlayer();
 
   const resolvedVideoId = activeVideoId ?? currentTrack?.id ?? null;
 
-  // Mantém o buffer de vídeo aquecido (pausado, 0% CPU) para a mesma faixa enquanto a gaveta permanecer aberta,
-  // permitindo alternância instantânea Música <-> Vídeo sem recarregar rede ou perder sincronia.
+  // Mantém o buffer de vídeo aquecido (pausado, 0% CPU) para a mesma faixa nos modos Música/Vídeo
   const [warmVideoTrackId, setWarmVideoTrackId] = useState<string | null>(() =>
     nowPlayingMediaMode === "video" ? resolvedVideoId : null
   );
   const [isVideoFrameReady, setIsVideoFrameReady] = useState(false);
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(true);
   const [isLyricsFocusMode, setIsLyricsFocusMode] = useState(false);
+  const [isVinylFullscreen, setIsVinylFullscreen] = useState(false);
+  const isVinylFullscreenRef = useRef(false);
+  isVinylFullscreenRef.current = isVinylFullscreen;
 
   useEffect(() => {
     setIsVideoFrameReady(false);
@@ -54,6 +61,9 @@ export function NowPlayingDrawer() {
   useEffect(() => {
     if (nowPlayingMediaMode === "video") {
       setWarmVideoTrackId(resolvedVideoId);
+    } else if (nowPlayingMediaMode === "vinyl") {
+      // No modo Vinil imersivo, desmonta vídeo completamente (0% CPU/memória de vídeo)
+      setWarmVideoTrackId(null);
     } else {
       setWarmVideoTrackId((prev) => (prev === resolvedVideoId ? prev : null));
     }
@@ -65,9 +75,67 @@ export function NowPlayingDrawer() {
     }
   }, [nowPlayingTab, isLyricsFocusMode]);
 
+  const applyWindowFullscreen = useCallback(async (target: boolean) => {
+    setIsVinylFullscreen(target);
+    isVinylFullscreenRef.current = target;
+    try {
+      const confirmed = await invoke<boolean>("set_window_fullscreen", {
+        fullscreen: target,
+      });
+      if (typeof confirmed === "boolean") {
+        setIsVinylFullscreen(confirmed);
+        isVinylFullscreenRef.current = confirmed;
+      }
+    } catch {
+      // Mantém estado visual local em ambientes sem runtime Tauri (ex: testes jsdom)
+    }
+  }, []);
+
+  // Garante saída limpa da Tela Cheia ao sair do Modo Vinil, entrar no Mini Player ou desmontar a gaveta
+  useEffect(() => {
+    if ((nowPlayingMediaMode !== "vinyl" || isMiniPlayer) && isVinylFullscreenRef.current) {
+      void applyWindowFullscreen(false);
+    }
+  }, [nowPlayingMediaMode, isMiniPlayer, applyWindowFullscreen]);
+
+  // Sincroniza estado caso o SO saia da Tela Cheia externamente (ex.: Alt+Enter / Win+Down)
+  useEffect(() => {
+    if (nowPlayingMediaMode !== "vinyl") return;
+
+    let cancelled = false;
+    const syncFullscreenState = () => {
+      invoke<boolean>("is_window_fullscreen")
+        .then((actual) => {
+          if (cancelled || typeof actual !== "boolean") return;
+          if (actual !== isVinylFullscreenRef.current) {
+            setIsVinylFullscreen(actual);
+            isVinylFullscreenRef.current = actual;
+          }
+        })
+        .catch(() => {});
+    };
+
+    window.addEventListener("resize", syncFullscreenState);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resize", syncFullscreenState);
+    };
+  }, [nowPlayingMediaMode]);
+
+  useEffect(() => {
+    return () => {
+      if (isVinylFullscreenRef.current) {
+        invoke("set_window_fullscreen", { fullscreen: false }).catch(() => {});
+      }
+    };
+  }, []);
+
   const isVideoMode = nowPlayingMediaMode === "video";
-  const isFocusActive = isSidePanelOpen && nowPlayingTab === "lyrics" && isLyricsFocusMode;
+  const isVinylMode = nowPlayingMediaMode === "vinyl";
+  const isFocusActive =
+    !isVinylMode && isSidePanelOpen && nowPlayingTab === "lyrics" && isLyricsFocusMode;
   const shouldMountVideo =
+    !isVinylMode &&
     !isFocusActive &&
     (isVideoMode || (Boolean(resolvedVideoId) && warmVideoTrackId === resolvedVideoId));
   const isShowingVideoSurface = isVideoMode && isVideoFrameReady;
@@ -101,21 +169,116 @@ export function NowPlayingDrawer() {
     setIsLyricsFocusMode((prev) => !prev);
   }, []);
 
+  const toggleVinylFullscreen = useCallback(() => {
+    void applyWindowFullscreen(!isVinylFullscreenRef.current);
+  }, [applyWindowFullscreen]);
+
+  const exitVinylFullscreen = useCallback(() => {
+    if (isVinylFullscreenRef.current) {
+      void applyWindowFullscreen(false);
+    }
+  }, [applyWindowFullscreen]);
+
   const handleMediaToggleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
-        setNowPlayingMediaMode(nowPlayingMediaMode === "music" ? "video" : "music");
+        e.stopPropagation();
+        const curIdx = MEDIA_MODE_ORDER.indexOf(nowPlayingMediaMode);
+        const safeIdx = curIdx === -1 ? 0 : curIdx;
+        const step = e.key === "ArrowRight" ? 1 : -1;
+        const nextIdx = (safeIdx + step + MEDIA_MODE_ORDER.length) % MEDIA_MODE_ORDER.length;
+        setNowPlayingMediaMode(MEDIA_MODE_ORDER[nextIdx]);
       }
     },
     [nowPlayingMediaMode, setNowPlayingMediaMode]
   );
 
-  // Largura adaptativa da coluna direita:
-  // - Modo Foco nas Letras: 100% da gaveta (karaokê limpo com 0% CPU no palco esquerdo)
-  // - Modo Música + Letras: 52–56% para tipografia grande e confortável sem espaço morto
-  // - Modo Vídeo + Letras: preserva 16:9 amplo no vídeo com painel lateral de letras bem legível
-  // - Fila: largura compacta equilibrada
+  const activeModeIndex = Math.max(0, MEDIA_MODE_ORDER.indexOf(nowPlayingMediaMode));
+
+  const MediaModeSwitcher = (
+    <div
+      role="tablist"
+      aria-label="Alternar entre música, vídeo e vinil"
+      onKeyDown={handleMediaToggleKeyDown}
+      className={`relative z-20 grid grid-cols-3 items-center bg-[#131622]/90 backdrop-blur-md p-1 h-9 rounded-full border border-white/[0.08] shadow-inner shrink-0 overflow-hidden ${
+        isVinylMode ? "" : isVideoMode ? "mb-3.5" : "mb-5"
+      }`}
+    >
+      <div
+        aria-hidden="true"
+        className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-white/[0.16] border border-white/[0.10] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
+        style={{
+          transform: `translate3d(${activeModeIndex * 100}%, 0, 0)`,
+        }}
+      />
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={nowPlayingMediaMode === "music"}
+        onClick={() => setNowPlayingMediaMode("music")}
+        className={`relative z-10 flex items-center justify-center px-4 h-full rounded-full text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+          nowPlayingMediaMode === "music"
+            ? "text-white"
+            : "text-[#8c91a4] hover:text-white"
+        }`}
+      >
+        Música
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={nowPlayingMediaMode === "video"}
+        onClick={() => setNowPlayingMediaMode("video")}
+        className={`relative z-10 flex items-center justify-center px-4 h-full rounded-full text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+          nowPlayingMediaMode === "video"
+            ? "text-white"
+            : "text-[#8c91a4] hover:text-white"
+        }`}
+      >
+        Vídeo
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={nowPlayingMediaMode === "vinyl"}
+        onClick={() => setNowPlayingMediaMode("vinyl")}
+        className={`relative z-10 flex items-center justify-center px-4 h-full rounded-full text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+          nowPlayingMediaMode === "vinyl"
+            ? "text-white"
+            : "text-[#8c91a4] hover:text-white"
+        }`}
+      >
+        Vinil
+      </button>
+    </div>
+  );
+
+  // MODO VINIL IMERSIVO EM TELA INTEIRA: sem letras, sem fila e sem PlayerBar inferior
+  if (isVinylMode) {
+    return (
+      <div
+        className={`fixed inset-x-0 bottom-0 ${
+          isVinylFullscreen ? "top-0 z-[55]" : "top-10 z-[45]"
+        } flex flex-col min-h-0 overflow-hidden bg-[#07080c] ${
+          isDrawerClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
+        }`}
+      >
+        <VinylStage
+          mediaModeSwitcher={MediaModeSwitcher}
+          isFullscreen={isVinylFullscreen}
+          onToggleFullscreen={toggleVinylFullscreen}
+          onExitFullscreen={exitVinylFullscreen}
+          onCloseDrawer={closeNowPlaying}
+        />
+      </div>
+    );
+  }
+
+  // Largura adaptativa da coluna direita nos modos Música e Vídeo
   const sidePanelLayoutClass = isFocusActive
     ? "w-full h-full flex-1"
     : nowPlayingTab === "lyrics"
@@ -130,245 +293,196 @@ export function NowPlayingDrawer() {
         isDrawerClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
       }`}
     >
-      {/* PALCO ESQUERDO (Mídia: Alternador [Música | Vídeo] direto sobre a Capa/Vídeo + Metadados limpos) */}
+      {/* PALCO ESQUERDO (Mídia: Alternador [Música | Vídeo | Vinil] direto sobre a Capa/Vídeo + Metadados limpos) */}
       {!isFocusActive && (
-      <div className="flex-1 min-w-0 min-h-0 px-5 py-5 sm:px-8 sm:py-6 lg:px-10 lg:py-6 flex flex-col items-center justify-center relative overflow-hidden bg-gradient-to-b from-[#10121a]/85 to-[#0a0b10]/95">
-        {/* Camadas Radiantes de Aurora */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
-          <div className="w-96 h-96 sm:w-[460px] sm:h-[460px] rounded-full aurora-cover-aura-1 blur-[70px] opacity-90 scale-110 pointer-events-none" />
-          <div className="w-[520px] h-[520px] sm:w-[640px] sm:h-[640px] rounded-full aurora-cover-aura-2 blur-[100px] opacity-80 scale-125 pointer-events-none" />
-          <div
-            className="absolute inset-0 opacity-40 pointer-events-none"
-            style={{
-              background:
-                "radial-gradient(circle at center, var(--aurora-1-glow) 0%, transparent 72%)",
-            }}
-          />
-        </div>
-
-        {/* Barra flutuante discreta no canto superior direito APENAS no Modo Teatro (mesma altura/raio da pílula [Música | Vídeo]) */}
-        {!isSidePanelOpen && (
-          <div className="absolute top-5 right-5 z-30 flex items-center gap-1 bg-[#131622]/90 backdrop-blur-md border border-white/[0.08] p-1 h-9 rounded-full shadow-xl">
-            <button
-              type="button"
-              onClick={() => handleSelectTab("queue")}
-              title="Abrir Fila de Reprodução"
-              className="flex items-center gap-1.5 px-3 h-7 rounded-full text-xs font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-            >
-              <ListMusic className="w-3.5 h-3.5" />
-              <span>Fila</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSelectTab("lyrics")}
-              title="Abrir Letras"
-              className="flex items-center gap-1.5 px-3 h-7 rounded-full text-xs font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-            >
-              <Mic2 className="w-3.5 h-3.5" />
-              <span>Letras</span>
-            </button>
-            <div className="w-px h-4 bg-white/[0.08] mx-0.5" aria-hidden="true" />
-            <button
-              type="button"
-              onClick={toggleSidePanel}
-              aria-pressed={true}
-              aria-label="Exibir painel de fila e letras"
-              title="Sair do Modo Teatro"
-              className="w-7 h-7 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <PanelRightOpen className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={closeNowPlaying}
-              title="Fechar gaveta de reprodução (Esc)"
-              aria-label="Fechar gaveta de reprodução"
-              className="w-7 h-7 rounded-full text-[#8c91a4] hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-        {/* Bloco Central Coeso: [Música | Vídeo] colado logo acima da Capa/Vídeo + Metadados */}
-        <div
-          className={`relative z-10 w-full flex flex-col items-center justify-center ${
-            isVideoMode
-              ? "flex-1 min-h-0 max-w-[1280px]"
-              : "max-w-xl"
-          }`}
-        >
-          {/* Alternador Deslizante Música / Vídeo diretamente ancorado acima da mídia (estilo YouTube Music) */}
-          <div
-            role="tablist"
-            aria-label="Alternar entre música e vídeo"
-            onKeyDown={handleMediaToggleKeyDown}
-            className={`relative z-20 grid grid-cols-2 items-center bg-[#131622]/90 backdrop-blur-md p-1 h-9 rounded-full border border-white/[0.08] shadow-inner shrink-0 overflow-hidden ${
-              isVideoMode ? "mb-3.5" : "mb-5"
-            }`}
-          >
+        <div className="flex-1 min-w-0 min-h-0 px-5 py-5 sm:px-8 sm:py-6 lg:px-10 lg:py-6 flex flex-col items-center justify-center relative overflow-hidden bg-gradient-to-b from-[#10121a]/85 to-[#0a0b10]/95">
+          {/* Camadas Radiantes de Aurora */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
+            <div className="w-96 h-96 sm:w-[460px] sm:h-[460px] rounded-full aurora-cover-aura-1 blur-[70px] opacity-90 scale-110 pointer-events-none" />
+            <div className="w-[520px] h-[520px] sm:w-[640px] sm:h-[640px] rounded-full aurora-cover-aura-2 blur-[100px] opacity-80 scale-125 pointer-events-none" />
             <div
-              aria-hidden="true"
-              className="absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full bg-white/[0.16] border border-white/[0.10] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
+              className="absolute inset-0 opacity-40 pointer-events-none"
               style={{
-                transform:
-                  nowPlayingMediaMode === "music"
-                    ? "translate3d(0%, 0, 0)"
-                    : "translate3d(100%, 0, 0)",
+                background:
+                  "radial-gradient(circle at center, var(--aurora-1-glow) 0%, transparent 72%)",
               }}
             />
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={nowPlayingMediaMode === "music"}
-              onClick={() => setNowPlayingMediaMode("music")}
-              className={`relative z-10 flex items-center justify-center px-4 h-full rounded-full text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                nowPlayingMediaMode === "music"
-                  ? "text-white"
-                  : "text-[#8c91a4] hover:text-white"
-              }`}
-            >
-              Música
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={nowPlayingMediaMode === "video"}
-              onClick={() => setNowPlayingMediaMode("video")}
-              className={`relative z-10 flex items-center justify-center px-4 h-full rounded-full text-xs font-semibold transition-colors duration-150 cursor-pointer whitespace-nowrap select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                nowPlayingMediaMode === "video"
-                  ? "text-white"
-                  : "text-[#8c91a4] hover:text-white"
-              }`}
-            >
-              Vídeo
-            </button>
           </div>
 
-          {/* Palco Expansivo com crossfade 100% GPU entre Capa e Vídeo (aspect ratio dinâmico sem tarjas pretas) */}
-          <div
-            className={`relative z-10 w-full flex items-center justify-center ${
-              isVideoMode ? "flex-1 min-h-0" : "shrink-0"
-            }`}
-          >
-            <div
-              aria-hidden={isShowingVideoSurface}
-              className={`flex items-center justify-center transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
-                isVideoMode ? "absolute inset-0" : "relative"
-              } ${
-                isShowingVideoSurface
-                  ? "opacity-0 scale-95 pointer-events-none"
-                  : "opacity-100 scale-100"
-              }`}
-            >
-              <MotionCover track={currentTrack} isPlaying={isPlaying} />
+          {/* Barra flutuante discreta no canto superior direito APENAS no Modo Teatro */}
+          {!isSidePanelOpen && (
+            <div className="absolute top-5 right-5 z-30 flex items-center gap-1 bg-[#131622]/90 backdrop-blur-md border border-white/[0.08] p-1 h-9 rounded-full shadow-xl">
+              <button
+                type="button"
+                onClick={() => handleSelectTab("queue")}
+                title="Abrir Fila de Reprodução"
+                className="flex items-center gap-1.5 px-3 h-7 rounded-full text-xs font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <ListMusic className="w-3.5 h-3.5" />
+                <span>Fila</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSelectTab("lyrics")}
+                title="Abrir Letras"
+                className="flex items-center gap-1.5 px-3 h-7 rounded-full text-xs font-semibold text-[#a0a5b8] hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+              >
+                <Mic2 className="w-3.5 h-3.5" />
+                <span>Letras</span>
+              </button>
+              <div className="w-px h-4 bg-white/[0.08] mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={toggleSidePanel}
+                aria-pressed={true}
+                aria-label="Exibir painel de fila e letras"
+                title="Sair do Modo Teatro"
+                className="w-7 h-7 rounded-full bg-[var(--accent-subtle)] text-[var(--accent-text)] flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <PanelRightOpen className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={closeNowPlaying}
+                title="Fechar gaveta de reprodução (Esc)"
+                aria-label="Fechar gaveta de reprodução"
+                className="w-7 h-7 rounded-full text-[#8c91a4] hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
+          )}
 
-            {shouldMountVideo && (
-              <div
-                className={`absolute inset-0 flex items-center justify-center ${
-                  isVideoMode ? "pointer-events-auto" : "pointer-events-none"
-                }`}
-              >
-                <NowPlayingVideo
-                  track={currentTrack}
-                  videoId={resolvedVideoId}
-                  isActive={isVideoMode}
-                  isPlaying={isPlaying}
-                  getExactPlaybackTime={getExactPlaybackTime}
-                  subscribePlaybackSync={subscribePlaybackSync}
-                  onFrameReadyChange={setIsVideoFrameReady}
-                  onSwitchToMusic={handleSwitchToMusic}
-                  onTogglePlayPause={togglePlayPause}
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Metadados da Faixa Atual */}
+          {/* Bloco Central Coeso: [Música | Vídeo | Vinil] colado logo acima da Capa/Vídeo + Metadados */}
           <div
-            key={currentTrack?.id || "empty-drawer-meta"}
-            className={`relative z-10 text-center max-w-2xl w-full px-2 shrink-0 animate-view-fade ${
-              isVideoMode ? "mt-3.5" : "mt-6"
+            className={`relative z-10 w-full flex flex-col items-center justify-center ${
+              isVideoMode ? "flex-1 min-h-0 max-w-[1280px]" : "max-w-xl"
             }`}
           >
-            <h2 className="text-base sm:text-lg lg:text-xl font-extrabold text-white tracking-tight truncate drop-shadow-md">
-              {currentTrack?.title || "Nenhuma faixa selecionada"}
-            </h2>
-            <div className="mt-1 flex items-center justify-center gap-1.5 text-sm min-w-0">
-              <p
-                onClick={() => {
-                  if (currentTrack?.artist) {
-                    window.dispatchEvent(
-                      new CustomEvent("tetplayer:search-artist", {
-                        detail: {
-                          query: currentTrack.artist,
-                          artistId: currentTrack.artist_id,
-                        },
-                      })
-                    );
-                  }
-                }}
-                title={currentTrack?.artist ? `Ir para o artista ${currentTrack.artist}` : undefined}
-                className={`font-semibold text-[var(--accent-text)] truncate ${
-                  currentTrack?.artist ? "hover:underline cursor-pointer transition-colors" : ""
+            {MediaModeSwitcher}
+
+            {/* Palco Expansivo com crossfade 100% GPU entre Capa e Vídeo */}
+            <div
+              className={`relative z-10 w-full flex items-center justify-center ${
+                isVideoMode ? "flex-1 min-h-0" : "shrink-0"
+              }`}
+            >
+              <div
+                aria-hidden={isShowingVideoSurface}
+                className={`flex items-center justify-center transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
+                  isVideoMode ? "absolute inset-0" : "relative"
+                } ${
+                  isShowingVideoSurface
+                    ? "opacity-0 scale-95 pointer-events-none"
+                    : "opacity-100 scale-100"
                 }`}
               >
-                {currentTrack?.artist || "TetPlayer"}
-              </p>
-              {currentTrack?.album && (
-                <>
-                  <span className="text-[#5e6479] select-none shrink-0" aria-hidden="true">
-                    •
-                  </span>
-                  <p
-                    onClick={() => {
-                      window.dispatchEvent(
-                        new CustomEvent("tetplayer:open-album", {
-                          detail: {
-                            albumId: currentTrack.album_id,
-                            albumTitle: currentTrack.album,
-                            artist: currentTrack.artist,
-                            artworkUrl: currentTrack.artwork_url,
-                          },
-                        })
-                      );
-                    }}
-                    title={`Ver álbum ${currentTrack.album}`}
-                    className="text-xs text-[#8c91a4] hover:text-[var(--accent-text)] hover:underline truncate font-medium cursor-pointer transition-colors"
-                  >
-                    {currentTrack.album}
-                  </p>
-                </>
+                <MotionCover track={currentTrack} isPlaying={isPlaying} />
+              </div>
+
+              {shouldMountVideo && (
+                <div
+                  className={`absolute inset-0 flex items-center justify-center ${
+                    isVideoMode ? "pointer-events-auto" : "pointer-events-none"
+                  }`}
+                >
+                  <NowPlayingVideo
+                    track={currentTrack}
+                    videoId={resolvedVideoId}
+                    isActive={isVideoMode}
+                    isPlaying={isPlaying}
+                    getExactPlaybackTime={getExactPlaybackTime}
+                    subscribePlaybackSync={subscribePlaybackSync}
+                    onFrameReadyChange={setIsVideoFrameReady}
+                    onSwitchToMusic={handleSwitchToMusic}
+                    onTogglePlayPause={togglePlayPause}
+                  />
+                </div>
               )}
             </div>
 
-            {/* Visualizador de Espectro Dinâmico apenas no modo Música */}
-            {!isVideoMode && (
-              <div className="mt-4 w-full max-w-[280px] mx-auto">
-                <SpectrumVisualizer
-                  isPlaying={isPlaying}
-                  track={currentTrack}
-                  variant="full"
-                  barCount={16}
-                />
+            {/* Metadados da Faixa Atual */}
+            <div
+              key={currentTrack?.id || "empty-drawer-meta"}
+              className={`relative z-10 text-center max-w-2xl w-full px-2 shrink-0 animate-view-fade ${
+                isVideoMode ? "mt-3.5" : "mt-6"
+              }`}
+            >
+              <h2 className="text-base sm:text-lg lg:text-xl font-extrabold text-white tracking-tight truncate drop-shadow-md">
+                {currentTrack?.title || "Nenhuma faixa selecionada"}
+              </h2>
+              <div className="mt-1 flex items-center justify-center gap-1.5 text-sm min-w-0">
+                <p
+                  onClick={() => {
+                    if (currentTrack?.artist) {
+                      window.dispatchEvent(
+                        new CustomEvent("tetplayer:search-artist", {
+                          detail: {
+                            query: currentTrack.artist,
+                            artistId: currentTrack.artist_id,
+                          },
+                        })
+                      );
+                    }
+                  }}
+                  title={currentTrack?.artist ? `Ir para o artista ${currentTrack.artist}` : undefined}
+                  className={`font-semibold text-[var(--accent-text)] truncate ${
+                    currentTrack?.artist ? "hover:underline cursor-pointer transition-colors" : ""
+                  }`}
+                >
+                  {currentTrack?.artist || "TetPlayer"}
+                </p>
+                {currentTrack?.album && (
+                  <>
+                    <span className="text-[#5e6479] select-none shrink-0" aria-hidden="true">
+                      •
+                    </span>
+                    <p
+                      onClick={() => {
+                        window.dispatchEvent(
+                          new CustomEvent("tetplayer:open-album", {
+                            detail: {
+                              albumId: currentTrack.album_id,
+                              albumTitle: currentTrack.album,
+                              artist: currentTrack.artist,
+                              artworkUrl: currentTrack.artwork_url,
+                            },
+                          })
+                        );
+                      }}
+                      title={`Ver álbum ${currentTrack.album}`}
+                      className="text-xs text-[#8c91a4] hover:text-[var(--accent-text)] hover:underline truncate font-medium cursor-pointer transition-colors"
+                    >
+                      {currentTrack.album}
+                    </p>
+                  </>
+                )}
               </div>
-            )}
+
+              {/* Visualizador de Espectro Dinâmico apenas no modo Música */}
+              {!isVideoMode && (
+                <div className="mt-4 w-full max-w-[280px] mx-auto">
+                  <SpectrumVisualizer
+                    isPlaying={isPlaying}
+                    track={currentTrack}
+                    variant="full"
+                    barCount={16}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
-      </div>
       )}
 
-      {/* COLUNA LATERAL DIREITA UNIFICADA: Header próprio ([Fila | Letras] + utilitários) diretamente sobre o conteúdo */}
+      {/* COLUNA LATERAL DIREITA UNIFICADA: Header próprio ([Fila | Letras] + utilitários) */}
       {isSidePanelOpen && (
         <div
           className={`${sidePanelLayoutClass} flex flex-col min-h-0 overflow-hidden relative bg-[#0c0e15] ${
             isFocusActive ? "" : "border-t lg:border-t-0 lg:border-l border-white/[0.06]"
           }`}
         >
-          {/* Halo Aurora sutil apenas no Modo Foco nas Letras (contraste alto para leitura) */}
+          {/* Halo Aurora sutil apenas no Modo Foco nas Letras */}
           {isFocusActive && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
               <div className="w-[520px] h-[520px] rounded-full aurora-cover-aura-1 blur-[110px] opacity-40 pointer-events-none" />
@@ -376,9 +490,8 @@ export function NowPlayingDrawer() {
             </div>
           )}
 
-          {/* Cabeçalho do Painel Lateral: Abas alinhadas diretamente sobre Fila/Letras + controles compactos */}
+          {/* Cabeçalho do Painel Lateral */}
           <div className="h-14 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0d0f16]/90 backdrop-blur-md z-20">
-            {/* Abas Fila / Letras com indicador deslizante GPU (translate3d) */}
             <div
               role="tablist"
               aria-label="Visualização da gaveta de reprodução"
@@ -439,7 +552,6 @@ export function NowPlayingDrawer() {
               </button>
             </div>
 
-            {/* Chip discreto da faixa atual no Modo Foco nas Letras */}
             {isFocusActive && currentTrack && (
               <div className="hidden sm:flex items-center gap-2.5 min-w-0 max-w-[44%] px-3 py-1 rounded-full bg-white/[0.04] border border-white/[0.06]">
                 {currentTrack.artwork_url && (
@@ -461,7 +573,6 @@ export function NowPlayingDrawer() {
               </div>
             )}
 
-            {/* Utilitários compactos do painel: Crossfade, Modo Foco (Letras), Modo Teatro, Fechar */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"

@@ -51,10 +51,27 @@ vi.mock("../../context/PlayerContext", () => ({
     crossfadeSeconds: 0,
     cycleCrossfade: cycleCrossfadeMock,
     isPlaying: true,
+    togglePlayPause: vi.fn(),
+    handlePrevTrack: vi.fn(),
+    handleNextTrack: vi.fn(),
+    handleSeekTo: vi.fn(),
+    isShuffle: false,
+    toggleShuffle: vi.fn(),
+    repeatMode: "off",
+    cycleRepeatMode: vi.fn(),
+    volume: 0.8,
+    isMuted: false,
+    setVolume: vi.fn(),
+    toggleMute: vi.fn(),
     isDrawerClosing: false,
     closeNowPlaying: closeNowPlayingMock,
     currentTime: mockPlaybackTime,
     duration: 156,
+  }),
+  usePlaybackProgress: () => ({
+    currentTime: mockPlaybackTime,
+    duration: 156,
+    buffered: 0,
   }),
 }));
 
@@ -116,23 +133,28 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
     delete window.YT;
   });
 
-  it("exibe o alternador Música / Vídeo com Música ativo por padrão, capa visível e suporte a setas do teclado", () => {
+  it("exibe o alternador Música / Vídeo / Vinil com Música ativo por padrão, capa limpa visível e suporte a setas do teclado", () => {
     render(<NowPlayingDrawer />);
 
-    const tablist = screen.getByRole("tablist", { name: /Alternar entre música e vídeo/i });
+    const tablist = screen.getByRole("tablist", { name: /Alternar entre música, vídeo e vinil/i });
     const musicTab = screen.getByRole("tab", { name: "Música" });
     const videoTab = screen.getByRole("tab", { name: "Vídeo" });
+    const vinylTab = screen.getByRole("tab", { name: "Vinil" });
 
     expect(musicTab).toHaveAttribute("aria-selected", "true");
     expect(videoTab).toHaveAttribute("aria-selected", "false");
+    expect(vinylTab).toHaveAttribute("aria-selected", "false");
     expect(screen.getByAltText("Mesmerizer")).toBeInTheDocument();
     expect(document.querySelector("video")).toBeNull();
 
     fireEvent.click(videoTab);
     expect(setNowPlayingMediaModeMock).toHaveBeenCalledWith("video");
 
+    fireEvent.click(vinylTab);
+    expect(setNowPlayingMediaModeMock).toHaveBeenCalledWith("vinyl");
+
     fireEvent.keyDown(tablist, { key: "ArrowRight" });
-    expect(setNowPlayingMediaModeMock).toHaveBeenCalledTimes(2);
+    expect(setNowPlayingMediaModeMock).toHaveBeenCalledTimes(3);
   });
 
   it("troca a capa pelo vídeo mudo sincronizado quando o modo Vídeo está ativo", async () => {
@@ -473,20 +495,35 @@ describe("NowPlayingDrawer & NowPlayingVideo — Alternância Música / Vídeo",
     render(<NowPlayingDrawer />);
 
     expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "false");
-    expect(screen.getByRole("tablist", { name: /Alternar entre música e vídeo/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tablist", { name: /Alternar entre música, vídeo e vinil/i })
+    ).toBeInTheDocument();
 
     const focusBtn = screen.getByRole("button", { name: /Modo foco nas letras/i });
     fireEvent.click(focusBtn);
 
     expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "true");
     expect(
-      screen.queryByRole("tablist", { name: /Alternar entre música e vídeo/i })
+      screen.queryByRole("tablist", { name: /Alternar entre música, vídeo e vinil/i })
     ).not.toBeInTheDocument();
 
     const exitFocusBtn = screen.getByRole("button", { name: /Sair do modo foco nas letras/i });
     fireEvent.click(exitFocusBtn);
 
     expect(screen.getByTestId("lyrics-view-mock")).toHaveAttribute("data-focus-mode", "false");
-    expect(screen.getByRole("tablist", { name: /Alternar entre música e vídeo/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tablist", { name: /Alternar entre música, vídeo e vinil/i })
+    ).toBeInTheDocument();
+  });
+
+  it("renderiza o Modo Vinil imersivo em tela inteira sem painel de letras ou fila lateral", () => {
+    mockMediaMode = "vinyl";
+    mockNowPlayingTab = "lyrics";
+    render(<NowPlayingDrawer />);
+
+    expect(screen.getByTestId("vinyl-immersive-stage")).toBeInTheDocument();
+    expect(screen.queryByTestId("lyrics-view-mock")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("queue-view-mock")).not.toBeInTheDocument();
+    expect(document.querySelector("video")).toBeNull();
   });
 });

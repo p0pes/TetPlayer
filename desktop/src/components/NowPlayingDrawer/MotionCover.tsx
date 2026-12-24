@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Music, Sparkles, Image as ImageIcon } from "lucide-react";
+import { Music } from "lucide-react";
 import { Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { SettingsService } from "../../services/settings";
@@ -34,14 +34,6 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
     return `perspective(1000px) rotateX(${x}deg) rotateY(${y}deg) scale3d(${scale}, ${scale}, 1)`;
   };
 
-  function toggleMotionMode(e: React.MouseEvent) {
-    e.preventDefault();
-    e.stopPropagation();
-    const current = SettingsService.getSetting("motionCoverEnabled");
-    const next = !current;
-    SettingsService.updateSetting("motionCoverEnabled", next);
-  }
-
   function handleMouseMove(e: React.MouseEvent<HTMLDivElement>) {
     if (!isMotionEnabled || !cardRef.current) return;
     const rect = cardRectRef.current ?? cardRef.current.getBoundingClientRect();
@@ -53,11 +45,9 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
     const centerX = rect.width / 2;
     const centerY = rect.height / 2;
 
-    // Normaliza entre -1 e 1
     const normX = (x - centerX) / centerX;
     const normY = (y - centerY) / centerY;
 
-    // Inclinação sutil e elegante (máx 5.2 graus) via DOM direto (zero re-render React por pixel)
     const rx = -normY * 5.2;
     const ry = normX * 5.2;
     tiltRef.current = { x: rx, y: ry };
@@ -78,16 +68,17 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
     setIsHovered(true);
   }
 
-  const artworkUrl = track?.artwork_url || track?.id
-    ? upgradeArtworkQuality(track?.artwork_url, track?.id)
-    : null;
+  const artworkUrl =
+    track?.artwork_url || track?.id
+      ? upgradeArtworkQuality(track?.artwork_url, track?.id)
+      : null;
 
   return (
     <div className={`relative flex items-center justify-center ${className}`}>
       {/* 1. Halo Difuso e Brilho Radiante sob a Capa (Motion Aura) */}
       {artworkUrl && isMotionEnabled && (
         <div
-          className={`absolute inset-0 -m-4 rounded-3xl overflow-hidden blur-2xl transition-all duration-1000 pointer-events-none ${
+          className={`absolute inset-0 -m-4 rounded-3xl overflow-hidden blur-2xl transition-[opacity,transform] duration-1000 pointer-events-none ${
             isPlaying ? "opacity-65 scale-110" : "opacity-35 scale-100"
           }`}
           aria-hidden="true"
@@ -102,7 +93,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
         </div>
       )}
 
-      {/* 2. Container Card da Capa com Transform 3D e amortecimento elástico ultra suave */}
+      {/* 2. Container Card Limpo da Capa (sem botões sobrepostos) */}
       <div
         ref={cardRef}
         onMouseMove={handleMouseMove}
@@ -124,7 +115,7 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
             alt={track?.title || "Capa do álbum"}
             referrerPolicy="no-referrer"
             onError={(e) => handleArtworkError(e, track?.id)}
-            className={`w-full h-full object-cover transition-all duration-700 ${
+            className={`w-full h-full object-cover transition-transform duration-700 ${
               isMotionEnabled && isPlaying ? "scale-105" : "scale-100"
             }`}
           />
@@ -151,36 +142,6 @@ export function MotionCover({ track, isPlaying, className = "" }: MotionCoverPro
 
         {/* 4. Reflexo de Vidro Fixo no Topo */}
         <div className="absolute inset-x-0 top-0 h-1/3 bg-gradient-to-b from-white/15 to-transparent pointer-events-none" />
-
-        {/* 5. Badge Estilo Apple Music Motion Cover (Alternador) */}
-        <button
-          type="button"
-          onClick={toggleMotionMode}
-          onPointerDown={(e) => e.stopPropagation()}
-          title={
-            isMotionEnabled
-              ? "Desativar Capa Animada (Motion Cover)"
-              : "Ativar Capa Animada (Motion Cover estilo Apple Music)"
-          }
-          aria-label={isMotionEnabled ? "Capa animada ativada" : "Capa animada desativada"}
-          className={`absolute top-2.5 right-2.5 z-30 flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-semibold tracking-wider uppercase transition-all backdrop-blur-md cursor-pointer select-none active:scale-95 ${
-            isMotionEnabled
-              ? "bg-black/60 text-white border border-white/30 shadow-lg shadow-black/50 hover:bg-black/80"
-              : "bg-black/40 text-[#8c91a4] border border-white/10 hover:text-white hover:border-white/20"
-          }`}
-        >
-          {isMotionEnabled ? (
-            <>
-              <Sparkles className="w-2.5 h-2.5 text-yellow-400 animate-pulse" />
-              <span>Motion</span>
-            </>
-          ) : (
-            <>
-              <ImageIcon className="w-2.5 h-2.5" />
-              <span>Estática</span>
-            </>
-          )}
-        </button>
       </div>
     </div>
   );

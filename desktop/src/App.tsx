@@ -139,6 +139,7 @@ function AppContent({
     isNowPlayingOpen,
     isDrawerClosing,
     nowPlayingTab,
+    nowPlayingMediaMode,
     showLyrics,
     closeNowPlaying,
     openNowPlaying,
@@ -2689,8 +2690,10 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
           {(isNowPlayingOpen || showLyrics || isDrawerClosing) && <NowPlayingDrawer />}
         </div>
 
-        {/* Player Inferior Persistente */}
-        <PlayerBar />
+        {/* Player Inferior Persistente (oculto no Modo Vinil Imersivo, que traz controles táteis integrados ao deck) */}
+        {!((isNowPlayingOpen || showLyrics) && !isDrawerClosing && nowPlayingMediaMode === "vinyl") && (
+          <PlayerBar />
+        )}
       </div>
 
       {/* Modal de Nova Atualização na Branch Main */}
@@ -2799,7 +2802,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
 
       {/* Toast Feedback de Manipulação de Playlist */}
       {playlistToast && (
-        <div className="fixed bottom-24 right-6 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#12141f] border border-[var(--accent)] text-white text-xs font-semibold shadow-2xl shadow-[var(--accent-glow)] animate-view-fade">
+        <div className="fixed bottom-24 right-6 z-[75] flex items-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#12141f] border border-[var(--accent)] text-white text-xs font-semibold shadow-2xl shadow-[var(--accent-glow)] animate-view-fade">
           <div className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
           <span>{playlistToast}</span>
         </div>
