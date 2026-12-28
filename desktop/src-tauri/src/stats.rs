@@ -29,6 +29,25 @@ pub struct ArtistStat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListeningPeriodStat {
+    pub id: String,
+    pub label: String,
+    pub range_label: String,
+    pub play_count: i64,
+    pub share_percent: i64,
+    pub peak_hour: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListeningMilestone {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub subtitle: String,
+    pub badge: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackStats {
     pub total_plays: i64,
     pub total_time_seconds: i64,
@@ -37,6 +56,18 @@ pub struct PlaybackStats {
     pub top_tracks: Vec<TrackStat>,
     pub top_artists: Vec<ArtistStat>,
     pub recent_tracks: Vec<TrackStat>,
+    #[serde(default)]
+    pub favorite_period: Option<ListeningPeriodStat>,
+    #[serde(default)]
+    pub active_days: i64,
+    #[serde(default)]
+    pub current_streak_days: i64,
+    #[serde(default)]
+    pub longest_streak_days: i64,
+    #[serde(default)]
+    pub period_discovery: Option<TrackStat>,
+    #[serde(default)]
+    pub milestones: Vec<ListeningMilestone>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -336,7 +367,7 @@ fn query_stats_with_conn(conn: &mut Connection, timeframe_days: Option<i64>) -> 
             )
             .map_err(|e| format!("Erro na query de top faixas: {e}"))?;
 
-        let top_tracks = track_stmt
+        let top_tracks: Vec<TrackStat> = track_stmt
             .query_map(params![min_timestamp], |row| {
                 Ok(TrackStat {
                     track_id: row.get(0)?,
@@ -364,7 +395,7 @@ fn query_stats_with_conn(conn: &mut Connection, timeframe_days: Option<i64>) -> 
             )
             .map_err(|e| format!("Erro na query de top artistas: {e}"))?;
 
-        let top_artists = artist_stmt
+        let top_artists: Vec<ArtistStat> = artist_stmt
             .query_map(params![min_timestamp], |row| {
                 Ok(ArtistStat {
                     artist: row.get(0)?,
@@ -387,7 +418,7 @@ fn query_stats_with_conn(conn: &mut Connection, timeframe_days: Option<i64>) -> 
             )
             .map_err(|e| format!("Erro na query de faixas recentes: {e}"))?;
 
-        let recent_tracks = recent_stmt
+        let recent_tracks: Vec<TrackStat> = recent_stmt
             .query_map(params![min_timestamp], |row| {
                 Ok(TrackStat {
                     track_id: row.get(0)?,
@@ -403,6 +434,285 @@ fn query_stats_with_conn(conn: &mut Connection, timeframe_days: Option<i64>) -> 
             .filter_map(|r| r.ok())
             .collect();
 
+        // 5. Horário Favorito do Dia (Item 6.9 — Offline Wrapped)
+        let favorite_period = if total_plays > 0 {
+            let mut hour_counts = [0i64; 24];
+            if let Ok(mut hr_stmt) = tx.prepare_cached(
+                "SELECT CAST(strftime('%H', listened_at, 'unixepoch', 'localtime') AS INTEGER) AS hr, COUNT(*)
+                 FROM playback_history
+                 WHERE listened_at >= ?1
+                 GROUP BY hr",
+            ) {
+                if let Ok(rows) = hr_stmt.query_map(params![min_timestamp], |row| {
+                    Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, i64>(1)?))
+                }) {
+                    for r in rows.flatten() {
+                        if let Some(h) = r.0 {
+                            if (0..24).contains(&h) {
+                                hour_counts[h as usize] = r.1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let buckets: [(&str, &str, &str, std::ops::Range<usize>); 4] = [
+                ("dawn", "Coruja da Madrugada", "00h – 05h", 0..6),
+                ("morning", "Energia da Manhã", "06h – 11h", 6..12),
+                ("afternoon", "Ritmo da Tarde", "12h – 17h", 12..18),
+                ("night", "Sessão Noturna", "18h – 23h", 18..24),
+            ];
+
+            let mut best_idx = 3usize;
+            let mut best_count = -1i64;
+            for (idx, (_, _, _, range)) in buckets.iter().enumerate() {
+                let sum: i64 = hour_counts[range.clone()].iter().sum();
+                if sum > best_count {
+                    best_count = sum;
+                    best_idx = idx;
+                }
+            }
+
+            if best_count > 0 {
+                let (id, label, range_label, range) = &buckets[best_idx];
+                let mut peak_hour = range.start as i64;
+                let mut peak_cnt = -1i64;
+                for h in range.clone() {
+                    if hour_counts[h] > peak_cnt {
+                        peak_cnt = hour_counts[h];
+                        peak_hour = h as i64;
+                    }
+                }
+                let share_percent = ((best_count * 100) + (total_plays / 2)) / total_plays.max(1);
+                Some(ListeningPeriodStat {
+                    id: (*id).to_string(),
+                    label: (*label).to_string(),
+                    range_label: (*range_label).to_string(),
+                    play_count: best_count,
+                    share_percent: share_percent.clamp(1, 100),
+                    peak_hour,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        // 6. Sequência de Dias Ouvindo (Streak) & Dias Ativos (Item 6.9)
+        let mut active_days = 0i64;
+        let mut longest_streak_days = 0i64;
+        let mut current_streak_days = 0i64;
+
+        if total_plays > 0 {
+            if let Ok(mut day_stmt) = tx.prepare_cached(
+                "SELECT DISTINCT CAST(julianday(date(listened_at, 'unixepoch', 'localtime')) AS INTEGER) AS jdn
+                 FROM playback_history
+                 WHERE listened_at >= ?1
+                 ORDER BY jdn ASC",
+            ) {
+                if let Ok(rows) = day_stmt.query_map(params![min_timestamp], |row| row.get::<_, Option<i64>>(0)) {
+                    let days: Vec<i64> = rows.flatten().flatten().collect();
+                    active_days = days.len() as i64;
+                    let mut cur_run = 0i64;
+                    let mut prev_day: Option<i64> = None;
+                    for d in days {
+                        if let Some(p) = prev_day {
+                            if d == p + 1 {
+                                cur_run += 1;
+                            } else {
+                                cur_run = 1;
+                            }
+                        } else {
+                            cur_run = 1;
+                        }
+                        if cur_run > longest_streak_days {
+                            longest_streak_days = cur_run;
+                        }
+                        prev_day = Some(d);
+                    }
+                }
+            }
+
+            let today_jdn: Option<i64> = tx
+                .query_row(
+                    "SELECT CAST(julianday(date('now', 'localtime')) AS INTEGER)",
+                    [],
+                    |row| row.get(0),
+                )
+                .ok();
+
+            if let (Some(today), Ok(mut all_days_stmt)) = (
+                today_jdn,
+                tx.prepare_cached(
+                    "SELECT DISTINCT CAST(julianday(date(listened_at, 'unixepoch', 'localtime')) AS INTEGER) AS jdn
+                     FROM playback_history
+                     ORDER BY jdn DESC
+                     LIMIT 400",
+                ),
+            ) {
+                if let Ok(rows) = all_days_stmt.query_map([], |row| row.get::<_, Option<i64>>(0)) {
+                    let desc_days: Vec<i64> = rows.flatten().flatten().collect();
+                    if let Some(&first_day) = desc_days.first() {
+                        if first_day >= today - 1 {
+                            current_streak_days = 1;
+                            for pair in desc_days.windows(2) {
+                                if pair[0] - pair[1] == 1 {
+                                    current_streak_days += 1;
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Descoberta do Período (Item 6.9)
+        let mut period_discovery: Option<TrackStat> = None;
+        if total_plays > 0 {
+            if min_timestamp > 0 {
+                if let Ok(mut disc_stmt) = tx.prepare_cached(
+                    "SELECT track_id, title, artist, album, artwork_url, COUNT(*) as play_count, MAX(listened_at) as last_played
+                     FROM playback_history
+                     GROUP BY track_id
+                     HAVING MIN(listened_at) >= ?1
+                     ORDER BY play_count DESC, last_played DESC
+                     LIMIT 1",
+                ) {
+                    period_discovery = disc_stmt
+                        .query_row(params![min_timestamp], |row| {
+                            Ok(TrackStat {
+                                track_id: row.get(0)?,
+                                title: row.get(1)?,
+                                artist: row.get(2)?,
+                                album: row.get(3)?,
+                                artwork_url: row.get(4)?,
+                                play_count: row.get(5)?,
+                                last_played: row.get(6)?,
+                            })
+                        })
+                        .ok();
+                }
+            }
+
+            if period_discovery.is_none() {
+                if let Ok(mut fallback_disc) = tx.prepare_cached(
+                    "SELECT track_id, title, artist, album, artwork_url, COUNT(*) as play_count, MAX(listened_at) as last_played
+                     FROM playback_history
+                     WHERE listened_at >= ?1
+                     GROUP BY track_id
+                     ORDER BY MIN(listened_at) DESC, play_count DESC
+                     LIMIT 1",
+                ) {
+                    period_discovery = fallback_disc
+                        .query_row(params![min_timestamp], |row| {
+                            Ok(TrackStat {
+                                track_id: row.get(0)?,
+                                title: row.get(1)?,
+                                artist: row.get(2)?,
+                                album: row.get(3)?,
+                                artwork_url: row.get(4)?,
+                                play_count: row.get(5)?,
+                                last_played: row.get(6)?,
+                            })
+                        })
+                        .ok();
+                }
+            }
+        }
+
+        // 8. Conquistas & Insígnias Locais (Listening Milestones — Item 6.9)
+        let mut milestones: Vec<ListeningMilestone> = Vec::new();
+        for (idx, artist) in top_artists.iter().take(2).enumerate() {
+            let tier = if artist.play_count >= 100 {
+                Some(("Top Fã: 100 plays", format!("{} plays", artist.play_count)))
+            } else if artist.play_count >= 50 {
+                Some(("Super Fã: 50 plays", format!("{} plays", artist.play_count)))
+            } else if artist.play_count >= 25 {
+                Some(("Fã Dedicado: 25 plays", format!("{} plays", artist.play_count)))
+            } else if artist.play_count >= 10 {
+                Some(("Em Sintonia: 10 plays", format!("{} plays", artist.play_count)))
+            } else if idx == 0 && artist.play_count >= 3 {
+                Some((
+                    "Artista em Destaque",
+                    format!("{} {}", artist.play_count, if artist.play_count == 1 { "vez" } else { "vezes" }),
+                ))
+            } else {
+                None
+            };
+
+            if let Some((tier_title, badge)) = tier {
+                milestones.push(ListeningMilestone {
+                    id: format!("fan_{}", idx),
+                    kind: "fan".to_string(),
+                    title: format!("{} — {}", tier_title, artist.artist),
+                    subtitle: format!(
+                        "{} {} ouvida{}",
+                        artist.track_count,
+                        if artist.track_count == 1 { "música" } else { "músicas" },
+                        if artist.track_count == 1 { "" } else { "s" }
+                    ),
+                    badge,
+                });
+            }
+        }
+
+        if let Some(top_track) = top_tracks.first() {
+            if top_track.play_count >= 3 {
+                milestones.push(ListeningMilestone {
+                    id: "top_repeat".to_string(),
+                    kind: "repeat".to_string(),
+                    title: format!("No Repeat: {}", top_track.title),
+                    subtitle: format!(
+                        "{} • {} reproduções",
+                        top_track.artist, top_track.play_count
+                    ),
+                    badge: format!("{} vezes", top_track.play_count),
+                });
+            }
+        }
+
+        let best_streak = current_streak_days.max(longest_streak_days);
+        if best_streak >= 2 {
+            milestones.push(ListeningMilestone {
+                id: "streak".to_string(),
+                kind: "streak".to_string(),
+                title: format!("Sequência de {} dias seguidos", best_streak),
+                subtitle: format!(
+                    "{} {} com música registrada",
+                    active_days,
+                    if active_days == 1 { "dia ativo" } else { "dias ativos" }
+                ),
+                badge: format!("{} dias", best_streak),
+            });
+        }
+
+        if total_time_seconds >= 3600 {
+            let hours = total_time_seconds / 3600;
+            milestones.push(ListeningMilestone {
+                id: "marathon".to_string(),
+                kind: "marathon".to_string(),
+                title: "Maratona Sonora".to_string(),
+                subtitle: format!("Mais de {}h imerso nas suas músicas favoritas", hours),
+                badge: format!("{}h+", hours),
+            });
+        }
+
+        if unique_artists >= 5 {
+            milestones.push(ListeningMilestone {
+                id: "explorer".to_string(),
+                kind: "explorer".to_string(),
+                title: "Explorador Musical".to_string(),
+                subtitle: format!(
+                    "{} artistas distintos e {} músicas únicas",
+                    unique_artists, unique_tracks
+                ),
+                badge: format!("{} artistas", unique_artists),
+            });
+        }
+
         PlaybackStats {
             total_plays,
             total_time_seconds,
@@ -411,6 +721,12 @@ fn query_stats_with_conn(conn: &mut Connection, timeframe_days: Option<i64>) -> 
             top_tracks,
             top_artists,
             recent_tracks,
+            favorite_period,
+            active_days,
+            current_streak_days,
+            longest_streak_days,
+            period_discovery,
+            milestones,
         }
     };
 
@@ -800,6 +1116,49 @@ mod tests {
         // Overflow safety check
         let huge_stats = query_stats_with_conn(&mut conn, Some(i64::MAX)).unwrap();
         assert_eq!(huge_stats.total_plays, 2);
+    }
+
+    #[test]
+    fn test_offline_wrapped_streaks_favorite_period_discovery_and_milestones() {
+        let mut conn = open_test_db();
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64;
+
+        // 3 dias consecutivos até hoje + 12 plays do mesmo artista para gerar insígnia "Em Sintonia: 10 plays"
+        for i in 0..12 {
+            let day_offset = (i % 3) * 86400;
+            let ts = now - day_offset;
+            let track_id = if i < 6 { "t_science" } else { "t_mystery" };
+            let title = if i < 6 { "Science" } else { "Mystery" };
+            conn.execute(
+                "INSERT INTO playback_history (track_id, title, artist, album, duration_seconds, artwork_url, listened_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![track_id, title, "MIMI", Some("Single"), Some(360i64), Option::<&str>::None, ts],
+            )
+            .unwrap();
+        }
+
+        // Uma descoberta recente dentro dos últimos 7 dias
+        conn.execute(
+            "INSERT INTO playback_history (track_id, title, artist, album, duration_seconds, artwork_url, listened_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params!["t_new_disc", "Lagtrain", "inabakumori", Option::<&str>::None, Some(250i64), Option::<&str>::None, now - 60],
+        )
+        .unwrap();
+
+        let stats = query_stats_with_conn(&mut conn, Some(7)).unwrap();
+        assert_eq!(stats.total_plays, 13);
+        assert!(stats.favorite_period.is_some());
+        assert!(stats.active_days >= 3);
+        assert!(stats.longest_streak_days >= 3);
+        assert!(stats.current_streak_days >= 3);
+        assert!(stats.period_discovery.is_some());
+        assert!(stats.milestones.iter().any(|m| m.kind == "fan" && m.title.contains("MIMI")));
+        assert!(stats.milestones.iter().any(|m| m.kind == "repeat"));
+        assert!(stats.milestones.iter().any(|m| m.kind == "streak"));
+        assert!(stats.milestones.iter().any(|m| m.kind == "marathon"));
     }
 }
 

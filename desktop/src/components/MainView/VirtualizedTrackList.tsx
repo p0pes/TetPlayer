@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { GripVertical, Music, MoreVertical, Play, Pause } from "lucide-react";
 import { Track } from "../../types";
 import { TrackRow } from "./TrackRow";
+import { useUiDensity } from "../../hooks/useUiDensity";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 
 interface VirtualizedTrackListProps {
@@ -33,6 +34,7 @@ export function VirtualizedTrackList({
   onTogglePlayPause,
   parentRef,
 }: VirtualizedTrackListProps) {
+  const uiDensity = useUiDensity();
   const [dragSourceIndex, setDragSourceIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [dragGhostBox, setDragGhostBox] = useState<{
@@ -318,7 +320,7 @@ export function VirtualizedTrackList({
     return (
       <>
         {floatingGhost}
-        <div className="space-y-2">
+        <div className={uiDensity === "compact" ? "space-y-1" : uiDensity === "comfortable" ? "space-y-2.5" : "space-y-1.5"}>
           {tracks.map((track, idx) => {
             const isCurrent = currentTrack?.id === track.id;
             const isLoadingThis = loadingTrackId === track.id;
@@ -395,6 +397,7 @@ function VirtualContainer({
   onTogglePlayPause,
   parentRef,
 }: VirtualContainerProps) {
+  const uiDensity = useUiDensity();
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = React.useState(0);
 
@@ -436,14 +439,22 @@ function VirtualContainer({
     };
   }, [parentRef, tracks.length]);
 
+  const estimatedHeight =
+    uiDensity === "compact" ? 46 : uiDensity === "comfortable" ? 80 : 68;
+  const rowGapPx = uiDensity === "compact" ? 4 : uiDensity === "comfortable" ? 8 : 6;
+
   const rowVirtualizer = useVirtualizer({
     count: tracks.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 76,
+    estimateSize: () => estimatedHeight,
     overscan: 6,
     scrollMargin,
     getItemKey: (index) => tracks[index]?.set_video_id || `${tracks[index]?.id ?? index}-${index}`,
   });
+
+  useEffect(() => {
+    rowVirtualizer.measure();
+  }, [uiDensity, rowVirtualizer]);
 
   return (
     <div
@@ -471,7 +482,7 @@ function VirtualContainer({
               width: "100%",
               height: `${virtualRow.size}px`,
               transform: `translate3d(0, ${virtualRow.start - scrollMargin}px, 0)`,
-              paddingBottom: "8px",
+              paddingBottom: `${rowGapPx}px`,
             }}
           >
             <TrackRow

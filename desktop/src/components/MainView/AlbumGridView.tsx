@@ -187,7 +187,7 @@ export const AlbumGridView = React.memo(function AlbumGridView({
                 aria-label="Ordenar álbuns por"
                 aria-expanded={isSortOpen}
                 aria-haspopup="listbox"
-                className={`flex items-center justify-between gap-2.5 min-w-[150px] bg-[#131622] hover:bg-[#191d2c] border rounded-xl px-3 py-1.5 text-xs font-medium text-white transition-all cursor-pointer select-none ${
+                className={`flex items-center justify-between gap-2.5 min-w-[150px] bg-[#131622] hover:bg-[#191d2c] border rounded-xl px-3 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer select-none ${
                   isSortOpen
                     ? "border-[var(--accent)] ring-1 ring-[var(--accent-glow)]/40"
                     : "border-[#232738] hover:border-[#323850]"
@@ -222,7 +222,7 @@ export const AlbumGridView = React.memo(function AlbumGridView({
                           setSortBy(opt.value);
                           setIsSortOpen(false);
                         }}
-                        className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer text-left ${
+                        className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer text-left ${
                           isSelected
                             ? "bg-[var(--accent-subtle)] text-white border border-[var(--accent-border)] font-semibold shadow-sm"
                             : "text-[#c4c8d8] hover:text-white hover:bg-white/5 border border-transparent"
@@ -244,7 +244,7 @@ export const AlbumGridView = React.memo(function AlbumGridView({
               disabled={isLoading}
               title="Atualizar álbuns"
               aria-label="Atualizar lista de álbuns"
-              className="p-2 rounded-xl bg-[#131622] hover:bg-[#1a1e2c] border border-[#232738] text-[#8c91a4] hover:text-white transition-all cursor-pointer disabled:opacity-50"
+              className="p-2 rounded-xl bg-[#131622] hover:bg-[#1a1e2c] border border-[#232738] text-[#8c91a4] hover:text-white transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin text-[var(--accent)]" : ""}`} />
             </button>

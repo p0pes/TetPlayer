@@ -797,7 +797,7 @@ export function MiniPlayer() {
                 onClick={toggleLike}
                 title={isLiked ? "Remover dos favoritos (Descurtir)" : "Adicionar às Músicas Curtidas"}
                 aria-label={isLiked ? "Descurtir" : "Curtir"}
-                className={`p-1 rounded-lg transition-all cursor-pointer ${isLiked
+                className={`p-1 rounded-lg transition-colors cursor-pointer ${isLiked
                   ? "text-[var(--accent)] drop-shadow-[0_0_6px_var(--accent-glow)]"
                   : "text-[#8c91a4] hover:text-white hover:bg-[#1a1d28]"
                   }`}

@@ -267,7 +267,7 @@ export function PlayerProvider({
   activePlaybackVideoIdRef.current = activePlaybackVideoId;
   const counterpartRequestIdRef = useRef(0);
   const [showLyrics, setShowLyrics] = useState(false);
-  const [showPastTracks, setShowPastTracks] = useState(true);
+  const [showPastTracks, setShowPastTracks] = useState(false);
 
   const originalQueueRef = useRef<Track[]>(originalQueue);
   const activeQueueRef = useRef<Track[]>(activeQueue);
@@ -339,6 +339,7 @@ export function PlayerProvider({
     isPlaying,
     currentTime,
     duration,
+    buffered,
     volume,
     isMuted,
     loadingTrackId,
@@ -1655,9 +1656,13 @@ export function PlayerProvider({
     currentTime,
     changeVolume,
     volume,
+    isMuted,
     toggleMute,
+    isShuffle,
     toggleShuffle,
+    repeatMode,
     cycleRepeatMode,
+    isMiniPlayer,
     toggleMiniPlayer,
     isNowPlayingOpen,
     nowPlayingTab,
@@ -2107,7 +2112,11 @@ export function PlayerProvider({
 
   return (
     <PlayerContext.Provider value={contextValue}>
-      <PlaybackProgressProvider currentTime={currentTime} duration={duration}>
+      <PlaybackProgressProvider
+        currentTime={currentTime}
+        duration={duration}
+        buffered={buffered}
+      >
         {/* Hidden YouTube Iframe Player mantido PERMANENTEMENTE no DOM raiz com pipeline ativo para evitar background throttling */}
         <div
           className="fixed bottom-0 right-0 pointer-events-none opacity-[0.001] w-48 h-48 -z-50 overflow-hidden"

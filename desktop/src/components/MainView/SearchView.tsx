@@ -225,10 +225,17 @@ export const SearchView = React.memo(function SearchView({
   const totalResults = searchResults.length + searchAlbums.length;
   const filterIdx = filterSection === "all" ? 0 : filterSection === "tracks" ? 1 : 2;
 
+  const isInitialEmptyState = !hasSearched && !isSearching && !error && totalResults === 0;
+
   return (
     <div className="space-y-6">
-      {/* Campo de Busca */}
-      <form onSubmit={handleFormSubmit} className="flex gap-2 max-w-2xl">
+      {/* Campo de Busca (centralizado em monitores largos no estado vazio estilo Spotlight — Seção 6.5.C) */}
+      <form
+        onSubmit={handleFormSubmit}
+        className={`flex gap-2 ${
+          isInitialEmptyState ? "max-w-3xl mx-auto pt-3 sm:pt-6" : "max-w-2xl"
+        }`}
+      >
         <div className="relative flex-1">
           <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#5e6479]" />
           <input
@@ -252,7 +259,7 @@ export const SearchView = React.memo(function SearchView({
         <button
           type="submit"
           disabled={isSearching}
-          className="bg-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-xl shadow-lg shadow-[var(--accent-glow)] flex items-center gap-2 transition-all cursor-pointer"
+          className="bg-[var(--accent)] hover:opacity-90 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-xl shadow-lg shadow-[var(--accent-glow)] flex items-center gap-2 transition-[transform,opacity,background-color,color] cursor-pointer"
         >
           {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
           Buscar
@@ -342,11 +349,11 @@ export const SearchView = React.memo(function SearchView({
               </p>
             </div>
           ) : (
-            <div className="space-y-6 animate-view-fade">
+            <div className="space-y-6 max-w-3xl mx-auto animate-view-fade">
               {/* Buscas Recentes (Item 4.5) */}
               {recentSearches.length > 0 && (
                 <section className="space-y-3">
-                  <div className="flex items-center justify-between max-w-2xl">
+                  <div className="flex items-center justify-between">
                     <h3 className="text-xs font-bold text-[#9ca2b8] uppercase tracking-wider flex items-center gap-2">
                       <Clock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       <span>Buscas Recentes</span>
@@ -414,7 +421,7 @@ export const SearchView = React.memo(function SearchView({
 
               {/* Estado inicial limpo quando ainda não há histórico nem artistas no SQLite */}
               {recentSearches.length === 0 && topArtists.length === 0 && (
-                <div className="py-14 flex flex-col items-center justify-center gap-2.5 text-[#71778c] bg-[#12141c]/50 border border-white/[0.06] rounded-2xl max-w-2xl text-center px-6">
+                <div className="py-14 flex flex-col items-center justify-center gap-2.5 text-[#71778c] bg-[#12141c]/50 border border-white/[0.06] rounded-2xl text-center px-6">
                   <div className="w-11 h-11 rounded-2xl bg-white/[0.04] border border-white/[0.07] flex items-center justify-center">
                     <Search className="w-5 h-5 text-[var(--accent-text)]" />
                   </div>

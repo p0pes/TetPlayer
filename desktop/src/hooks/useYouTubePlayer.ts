@@ -80,6 +80,7 @@ export function useYouTubePlayer({
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(() => initialTimesRef.current!.currentTime);
   const [duration, setDuration] = useState(() => initialTimesRef.current!.duration);
+  const [buffered, setBuffered] = useState(0);
 
   const [volume, setVolume] = useState<number>(() => {
     try {
@@ -498,6 +499,17 @@ export function useYouTubePlayer({
         if (typeof dur === "number" && dur > 0 && !isNaN(dur)) {
           setDuration(dur);
         }
+        try {
+          const ranges = nativeAudioEngine.getBufferedRanges();
+          if (ranges && ranges.length > 0) {
+            const bufEnd = ranges.end(ranges.length - 1);
+            if (Number.isFinite(bufEnd) && bufEnd >= 0) {
+              setBuffered((prev) => (Math.abs(prev - bufEnd) > 0.25 ? bufEnd : prev));
+            }
+          }
+        } catch {
+          // ignore
+        }
 
         // Crossfade no motor nativo (fade-in apenas em transições automáticas iniciadas em 0s)
         const cf = crossfadeSecondsRef.current;
@@ -530,6 +542,13 @@ export function useYouTubePlayer({
             }
             if (typeof dur === "number" && dur > 0 && !isNaN(dur)) {
               setDuration(dur);
+              const frac = (
+                ytPlayerRef.current as unknown as { getVideoLoadedFraction?: () => number }
+              ).getVideoLoadedFraction?.();
+              if (typeof frac === "number" && Number.isFinite(frac) && frac >= 0) {
+                const bufSec = Math.min(dur, frac * dur);
+                setBuffered((prev) => (Math.abs(prev - bufSec) > 0.25 ? bufSec : prev));
+              }
             }
 
             // Crossfade suave de volume com verificação de sentinela
@@ -600,6 +619,7 @@ export function useYouTubePlayer({
       setCurrentTime(seekSec);
       currentTimeRef.current = seekSec;
       setDuration(0);
+      setBuffered(0);
 
       // Feedback otimista imediato sem oscilar Play -> Pause -> Play
       startTransitionGuard();
@@ -849,6 +869,7 @@ export function useYouTubePlayer({
     setCurrentTime(0);
     currentTimeRef.current = 0;
     setDuration(0);
+    setBuffered(0);
   }, [clearTransitionGuard]);
 
   const togglePlayPause = useCallback(() => {
@@ -1058,6 +1079,7 @@ export function useYouTubePlayer({
     isPlaying,
     currentTime,
     duration,
+    buffered,
     volume,
     isMuted,
     loadingTrackId,

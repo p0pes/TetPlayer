@@ -2,6 +2,41 @@ export type PlaylistEnqueueMode = "replace" | "append";
 export type VisualizerStyle = "bars" | "blocks" | "gradient" | "pulse" | "wave";
 export type CloseAction = "tray" | "exit";
 export type LyricsFontSize = "sm" | "md" | "lg" | "xl";
+export type UiDensity = "compact" | "default" | "comfortable";
+export type VinylDiscFinish =
+  | "classic"
+  | "chameleon"
+  | "splatter"
+  | "picture"
+  | "gold"
+  | "platinum"
+  | "crimson"
+  | "cobalt"
+  | "emerald"
+  | "violet"
+  | "amber"
+  | "frosted";
+export type VinylChassisFinish =
+  | "anodized"
+  | "obsidian"
+  | "titanium"
+  | "cream"
+  | "ivory"
+  | "walnut"
+  | "rosewood"
+  | "midnight"
+  | "forest";
+export type VinylLedColor =
+  | "theme"
+  | "chameleon"
+  | "ruby"
+  | "amber"
+  | "emerald"
+  | "cyan"
+  | "violet"
+  | "gold"
+  | "white";
+export type VinylTonearmFinish = "stealth" | "silver" | "brass" | "accent";
 export type AccentTheme =
   | "chameleon"
   | "ruby"
@@ -161,19 +196,31 @@ export interface AppSettings {
   playlistEnqueueMode: PlaylistEnqueueMode;
   audioOutputDeviceId: string; // "" = padrão do sistema
 
-  // Aba 2: Aparência & Efeitos Visuais (Item 3.2: Temas de Cores)
+  // Aba 2: Aparência & Efeitos Visuais (Item 3.2: Temas de Cores & Item 2.7: Densidade)
   accentTheme: AccentTheme;
+  uiDensity: UiDensity;
   auroraGlowIntensity: number; // 0 a 100%
   motionCoverEnabled: boolean;
   visualizerStyle: VisualizerStyle;
   reducedMotion: boolean;
   romajiLyricsEnabled: boolean;
   lyricsFontSize: LyricsFontSize;
+  sidebarWidth: number; // 200 a 320px (Item 2.14)
+  sidebarCollapsed: boolean; // Trilho compacto 72px (Item 2.14)
+
+  // Modo Vinil 2.0 (Itens 2.9, 2.11, 2.12)
+  vinylDiscFinish: VinylDiscFinish;
+  vinylChassisFinish: VinylChassisFinish;
+  vinylLedColor: VinylLedColor;
+  vinylTonearmFinish: VinylTonearmFinish;
+  vinylLyricWhisper: boolean;
+  vinylAmbientClock: boolean;
 
   // Aba 4: Sistema & Janela
   closeAction: CloseAction;
   discordRpcEnabled: boolean;
   discordClientId: string;
+  customShortcuts: Record<string, string>; // Item 4.6
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -185,15 +232,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   playlistEnqueueMode: "replace",
   audioOutputDeviceId: "",
   accentTheme: "ruby",
+  uiDensity: "default",
   auroraGlowIntensity: 80,
   motionCoverEnabled: true,
   visualizerStyle: "bars",
   reducedMotion: false,
   romajiLyricsEnabled: false,
   lyricsFontSize: "md",
+  sidebarWidth: 256,
+  sidebarCollapsed: false,
+  vinylDiscFinish: "classic",
+  vinylChassisFinish: "anodized",
+  vinylLedColor: "theme",
+  vinylTonearmFinish: "stealth",
+  vinylLyricWhisper: false,
+  vinylAmbientClock: true,
   closeAction: "tray",
   discordRpcEnabled: true,
   discordClientId: "",
+  customShortcuts: {},
 };
 
 const SETTINGS_STORAGE_KEY = "tetplayer_app_settings";
@@ -347,6 +404,13 @@ export const SettingsService = {
     } else {
       root.classList.remove("reduce-motion");
     }
+
+    // Densidade de Interface (Item 2.7: compact | default | comfortable)
+    const density: UiDensity =
+      settings.uiDensity === "compact" || settings.uiDensity === "comfortable"
+        ? settings.uiDensity
+        : "default";
+    root.setAttribute("data-density", density);
   },
 
   applyChameleonTokens(tokens: ThemeColorTokens): void {
@@ -370,6 +434,38 @@ export const SettingsService = {
 
   getActiveChameleonTokens(): ThemeColorTokens | null {
     return activeChameleonTokens;
+  },
+
+  /**
+   * Pré-visualização temporária de paleta de tema ao passar o mouse (Item 2.17):
+   * aplica apenas variáveis CSS no DOM (0ms, zero escrita em localStorage).
+   * Ao passar `null`, restaura imediatamente o tema salvo do usuário.
+   */
+  previewAccentTheme(previewTheme: AccentTheme | null): void {
+    if (typeof document === "undefined") return;
+    const saved = this.getSettings();
+    if (!previewTheme) {
+      this.applySettingsToDOM(saved);
+      return;
+    }
+
+    const root = document.documentElement;
+    root.setAttribute("data-theme", previewTheme);
+    const palette =
+      previewTheme === "chameleon" && activeChameleonTokens
+        ? activeChameleonTokens
+        : THEME_PALETTES[previewTheme] || THEME_PALETTES.ruby;
+    root.style.setProperty("--accent", palette.primary);
+    root.style.setProperty("--accent-primary", palette.primary);
+    root.style.setProperty("--accent-hover", palette.hover);
+    root.style.setProperty("--accent-active", palette.active);
+    root.style.setProperty("--accent-text", palette.text);
+    root.style.setProperty("--accent-subtle", palette.subtle);
+    root.style.setProperty("--accent-border", palette.border);
+    root.style.setProperty("--accent-glow", palette.glow);
+    root.style.setProperty("--accent-gradient-from", palette.gradientFrom);
+    root.style.setProperty("--accent-gradient-via", palette.gradientVia);
+    root.style.setProperty("--accent-gradient-to", palette.gradientTo);
   },
 
   subscribe(listener: SettingsListener): () => void {

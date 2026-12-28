@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { AlertTriangle, X, Loader2, Trash2 } from "lucide-react";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { humanizeApiError } from "../../utils/errors";
 
 interface ConfirmDeleteModalProps {
@@ -24,6 +25,9 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const isDeletingRef = useRef(false);
   const backdropMouseDownRef = useRef(false);
+  const modalCardRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(isOpen, modalCardRef);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -78,11 +82,12 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
         }
         backdropMouseDownRef.current = false;
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05060b]/86 backdrop-blur-xs select-none cursor-pointer ${backdropClassName}`}
     >
       <div
+        ref={modalCardRef}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-md bg-[#12141f]/95 border border-[#272c3f] rounded-2xl p-6 shadow-2xl relative cursor-default space-y-5 ${modalClassName}`}
+        className={`w-full max-w-md bg-[#12141f] border border-[#272c3f] rounded-2xl p-6 shadow-2xl relative cursor-default space-y-5 ${modalClassName}`}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#212638] pb-4">
@@ -141,7 +146,7 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
             type="button"
             onClick={handleConfirm}
             disabled={isDeleting}
-            className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white shadow-lg shadow-rose-900/30 transition-all cursor-pointer"
+            className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white shadow-lg shadow-rose-900/30 transition-colors cursor-pointer"
           >
             {isDeleting ? (
               <>

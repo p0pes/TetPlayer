@@ -51,8 +51,46 @@ export function NowPlayingDrawer() {
   const [isSidePanelOpen, setIsSidePanelOpen] = useState(true);
   const [isLyricsFocusMode, setIsLyricsFocusMode] = useState(false);
   const [isVinylFullscreen, setIsVinylFullscreen] = useState(false);
+  const [isVinylExiting, setIsVinylExiting] = useState(false);
+  const [hasSeenModeChange, setHasSeenModeChange] = useState(false);
+  const prevMediaModeRef = useRef<NowPlayingMediaMode>(nowPlayingMediaMode);
+  const vinylExitTimerRef = useRef<number | null>(null);
   const isVinylFullscreenRef = useRef(false);
   isVinylFullscreenRef.current = isVinylFullscreen;
+  const isTransitioningFsRef = useRef(false);
+
+  // Coordena transição suave GPU (fade + scale) ao alternar entre Música, Vídeo e Vinil (CORRECOES #02)
+  useEffect(() => {
+    const prev = prevMediaModeRef.current;
+    if (prev !== nowPlayingMediaMode) {
+      setHasSeenModeChange(true);
+      if (prev === "vinyl" && nowPlayingMediaMode !== "vinyl") {
+        setIsVinylExiting(true);
+        if (vinylExitTimerRef.current !== null) {
+          window.clearTimeout(vinylExitTimerRef.current);
+        }
+        vinylExitTimerRef.current = window.setTimeout(() => {
+          setIsVinylExiting(false);
+          vinylExitTimerRef.current = null;
+        }, 180);
+      } else if (nowPlayingMediaMode === "vinyl") {
+        setIsVinylExiting(false);
+        if (vinylExitTimerRef.current !== null) {
+          window.clearTimeout(vinylExitTimerRef.current);
+          vinylExitTimerRef.current = null;
+        }
+      }
+      prevMediaModeRef.current = nowPlayingMediaMode;
+    }
+  }, [nowPlayingMediaMode]);
+
+  useEffect(() => {
+    return () => {
+      if (vinylExitTimerRef.current !== null) {
+        window.clearTimeout(vinylExitTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     setIsVideoFrameReady(false);
@@ -76,18 +114,23 @@ export function NowPlayingDrawer() {
   }, [nowPlayingTab, isLyricsFocusMode]);
 
   const applyWindowFullscreen = useCallback(async (target: boolean) => {
-    setIsVinylFullscreen(target);
+    isTransitioningFsRef.current = true;
     isVinylFullscreenRef.current = target;
     try {
       const confirmed = await invoke<boolean>("set_window_fullscreen", {
         fullscreen: target,
       });
-      if (typeof confirmed === "boolean") {
-        setIsVinylFullscreen(confirmed);
-        isVinylFullscreenRef.current = confirmed;
-      }
+      const resolved = typeof confirmed === "boolean" ? confirmed : target;
+      setIsVinylFullscreen(resolved);
+      isVinylFullscreenRef.current = resolved;
     } catch {
       // Mantém estado visual local em ambientes sem runtime Tauri (ex: testes jsdom)
+      setIsVinylFullscreen(target);
+      isVinylFullscreenRef.current = target;
+    } finally {
+      window.setTimeout(() => {
+        isTransitioningFsRef.current = false;
+      }, 180);
     }
   }, []);
 
@@ -103,21 +146,28 @@ export function NowPlayingDrawer() {
     if (nowPlayingMediaMode !== "vinyl") return;
 
     let cancelled = false;
+    let resizeDebounce: number | null = null;
     const syncFullscreenState = () => {
-      invoke<boolean>("is_window_fullscreen")
-        .then((actual) => {
-          if (cancelled || typeof actual !== "boolean") return;
-          if (actual !== isVinylFullscreenRef.current) {
-            setIsVinylFullscreen(actual);
-            isVinylFullscreenRef.current = actual;
-          }
-        })
-        .catch(() => {});
+      if (isTransitioningFsRef.current) return;
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
+      resizeDebounce = window.setTimeout(() => {
+        if (cancelled || isTransitioningFsRef.current) return;
+        invoke<boolean>("is_window_fullscreen")
+          .then((actual) => {
+            if (cancelled || isTransitioningFsRef.current || typeof actual !== "boolean") return;
+            if (actual !== isVinylFullscreenRef.current) {
+              setIsVinylFullscreen(actual);
+              isVinylFullscreenRef.current = actual;
+            }
+          })
+          .catch(() => {});
+      }, 160);
     };
 
     window.addEventListener("resize", syncFullscreenState);
     return () => {
       cancelled = true;
+      if (resizeDebounce !== null) window.clearTimeout(resizeDebounce);
       window.removeEventListener("resize", syncFullscreenState);
     };
   }, [nowPlayingMediaMode]);
@@ -132,6 +182,12 @@ export function NowPlayingDrawer() {
 
   const isVideoMode = nowPlayingMediaMode === "video";
   const isVinylMode = nowPlayingMediaMode === "vinyl";
+  // Síncrono no render (sem atraso de 1 frame do useEffect): evita montar animate-drawer-in (opacity: 0)
+  // no primeiro frame ao sair do Vinil e dar flash duplo da Biblioteca/Home.
+  const isComingFromVinyl =
+    !isVinylMode && (isVinylExiting || prevMediaModeRef.current === "vinyl");
+  const isEnteringVinyl =
+    isVinylMode && (hasSeenModeChange || prevMediaModeRef.current !== "vinyl");
   const isFocusActive =
     !isVinylMode && isSidePanelOpen && nowPlayingTab === "lyrics" && isLyricsFocusMode;
   const shouldMountVideo =
@@ -179,6 +235,28 @@ export function NowPlayingDrawer() {
     }
   }, [applyWindowFullscreen]);
 
+  // Escape determinístico no Modo Vídeo Teatro / Teatro Geral (CORRECOES #11):
+  // Se o painel lateral estiver oculto (Modo Teatro), Escape primeiro restaura o painel (ou fecha a gaveta no 2º Escape).
+  useEffect(() => {
+    if (isVinylMode || isSidePanelOpen) return;
+    const handleTheaterEscape = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (
+        typeof document !== "undefined" &&
+        document.querySelector(
+          '[role="dialog"], [data-context-menu="true"], [role="menu"], [role="listbox"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      setIsSidePanelOpen(true);
+    };
+    window.addEventListener("keydown", handleTheaterEscape, true);
+    return () => window.removeEventListener("keydown", handleTheaterEscape, true);
+  }, [isVinylMode, isSidePanelOpen]);
+
   const handleMediaToggleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -201,13 +279,13 @@ export function NowPlayingDrawer() {
       role="tablist"
       aria-label="Alternar entre música, vídeo e vinil"
       onKeyDown={handleMediaToggleKeyDown}
-      className={`relative z-20 grid grid-cols-3 items-center bg-[#131622]/90 backdrop-blur-md p-1 h-9 rounded-full border border-white/[0.08] shadow-inner shrink-0 overflow-hidden ${
+      className={`relative z-20 grid grid-cols-3 items-center bg-[#0e111b]/94 backdrop-blur-xl p-1 h-9 rounded-full border border-white/[0.11] shadow-[0_12px_28px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.1)] shrink-0 overflow-hidden ${
         isVinylMode ? "" : isVideoMode ? "mb-3.5" : "mb-5"
       }`}
     >
       <div
         aria-hidden="true"
-        className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-white/[0.16] border border-white/[0.10] shadow-sm transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
+        className="absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full bg-gradient-to-b from-white/[0.22] to-white/[0.11] border border-white/[0.18] shadow-[0_2px_8px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.22)] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none will-change-transform"
         style={{
           transform: `translate3d(${activeModeIndex * 100}%, 0, 0)`,
         }}
@@ -257,27 +335,6 @@ export function NowPlayingDrawer() {
     </div>
   );
 
-  // MODO VINIL IMERSIVO EM TELA INTEIRA: sem letras, sem fila e sem PlayerBar inferior
-  if (isVinylMode) {
-    return (
-      <div
-        className={`fixed inset-x-0 bottom-0 ${
-          isVinylFullscreen ? "top-0 z-[55]" : "top-10 z-[45]"
-        } flex flex-col min-h-0 overflow-hidden bg-[#07080c] ${
-          isDrawerClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
-        }`}
-      >
-        <VinylStage
-          mediaModeSwitcher={MediaModeSwitcher}
-          isFullscreen={isVinylFullscreen}
-          onToggleFullscreen={toggleVinylFullscreen}
-          onExitFullscreen={exitVinylFullscreen}
-          onCloseDrawer={closeNowPlaying}
-        />
-      </div>
-    );
-  }
-
   // Largura adaptativa da coluna direita nos modos Música e Vídeo
   const sidePanelLayoutClass = isFocusActive
     ? "w-full h-full flex-1"
@@ -288,23 +345,29 @@ export function NowPlayingDrawer() {
     : "w-full h-[46%] lg:h-full lg:w-[370px] xl:w-[410px] 2xl:w-[430px] shrink-0";
 
   return (
-    <div
-      className={`absolute inset-0 z-30 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#0b0c10] ${
-        isDrawerClosing ? "animate-drawer-out pointer-events-none" : "animate-drawer-in"
-      }`}
-    >
+    <>
+      {!isVinylMode && (
+        <div
+          className={`absolute inset-0 z-30 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-[#0b0c10] ${
+            isDrawerClosing
+              ? "animate-drawer-out pointer-events-none"
+              : hasSeenModeChange || isComingFromVinyl
+              ? ""
+              : "animate-drawer-in"
+          }`}
+        >
+          <div className="flex-1 flex flex-col lg:flex-row min-w-0 min-h-0 overflow-hidden">
       {/* PALCO ESQUERDO (Mídia: Alternador [Música | Vídeo | Vinil] direto sobre a Capa/Vídeo + Metadados limpos) */}
+      {/* Sem `key` por modo: mantém MediaModeSwitcher, MotionCover e NowPlayingVideo montados (zero flicker/pop-in) */}
       {!isFocusActive && (
         <div className="flex-1 min-w-0 min-h-0 px-5 py-5 sm:px-8 sm:py-6 lg:px-10 lg:py-6 flex flex-col items-center justify-center relative overflow-hidden bg-gradient-to-b from-[#10121a]/85 to-[#0a0b10]/95">
-          {/* Camadas Radiantes de Aurora */}
-          <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
-            <div className="w-96 h-96 sm:w-[460px] sm:h-[460px] rounded-full aurora-cover-aura-1 blur-[70px] opacity-90 scale-110 pointer-events-none" />
-            <div className="w-[520px] h-[520px] sm:w-[640px] sm:h-[640px] rounded-full aurora-cover-aura-2 blur-[100px] opacity-80 scale-125 pointer-events-none" />
+          {/* Camadas Radiantes de Aurora via radial-gradient puro (zero artefato de borda branca WebView2 — CORRECOES #07) */}
+          <div className="absolute inset-0 pointer-events-none overflow-hidden">
             <div
-              className="absolute inset-0 opacity-40 pointer-events-none"
+              className="absolute inset-0 opacity-55 pointer-events-none"
               style={{
                 background:
-                  "radial-gradient(circle at center, var(--aurora-1-glow) 0%, transparent 72%)",
+                  "radial-gradient(circle at 46% 44%, var(--aurora-1-glow) 0%, transparent 56%), radial-gradient(circle at 56% 58%, var(--aurora-2) 0%, transparent 64%)",
               }}
             />
           </div>
@@ -382,8 +445,10 @@ export function NowPlayingDrawer() {
 
               {shouldMountVideo && (
                 <div
-                  className={`absolute inset-0 flex items-center justify-center ${
-                    isVideoMode ? "pointer-events-auto" : "pointer-events-none"
+                  className={`absolute inset-0 flex items-center justify-center transition-[opacity,transform] duration-250 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
+                    isVideoMode
+                      ? "opacity-100 scale-100 pointer-events-auto"
+                      : "opacity-0 scale-[0.985] pointer-events-none"
                   }`}
                 >
                   <NowPlayingVideo
@@ -412,9 +477,10 @@ export function NowPlayingDrawer() {
                 {currentTrack?.title || "Nenhuma faixa selecionada"}
               </h2>
               <div className="mt-1 flex items-center justify-center gap-1.5 text-sm min-w-0">
-                <p
-                  onClick={() => {
-                    if (currentTrack?.artist) {
+                {currentTrack?.artist ? (
+                  <button
+                    type="button"
+                    onClick={() => {
                       window.dispatchEvent(
                         new CustomEvent("tetplayer:search-artist", {
                           detail: {
@@ -423,21 +489,22 @@ export function NowPlayingDrawer() {
                           },
                         })
                       );
-                    }
-                  }}
-                  title={currentTrack?.artist ? `Ir para o artista ${currentTrack.artist}` : undefined}
-                  className={`font-semibold text-[var(--accent-text)] truncate ${
-                    currentTrack?.artist ? "hover:underline cursor-pointer transition-colors" : ""
-                  }`}
-                >
-                  {currentTrack?.artist || "TetPlayer"}
-                </p>
+                    }}
+                    title={`Ir para o artista ${currentTrack.artist}`}
+                    className="font-semibold text-[var(--accent-text)] truncate hover:underline cursor-pointer transition-colors focus-visible:outline-none focus-visible:underline"
+                  >
+                    {currentTrack.artist}
+                  </button>
+                ) : (
+                  <span className="font-semibold text-[var(--accent-text)] truncate">TetPlayer</span>
+                )}
                 {currentTrack?.album && (
                   <>
                     <span className="text-[#5e6479] select-none shrink-0" aria-hidden="true">
                       •
                     </span>
-                    <p
+                    <button
+                      type="button"
                       onClick={() => {
                         window.dispatchEvent(
                           new CustomEvent("tetplayer:open-album", {
@@ -451,10 +518,10 @@ export function NowPlayingDrawer() {
                         );
                       }}
                       title={`Ver álbum ${currentTrack.album}`}
-                      className="text-xs text-[#8c91a4] hover:text-[var(--accent-text)] hover:underline truncate font-medium cursor-pointer transition-colors"
+                      className="text-xs text-[#8c91a4] hover:text-[var(--accent-text)] hover:underline truncate font-medium cursor-pointer transition-colors focus-visible:outline-none focus-visible:underline"
                     >
                       {currentTrack.album}
-                    </p>
+                    </button>
                   </>
                 )}
               </div>
@@ -482,16 +549,21 @@ export function NowPlayingDrawer() {
             isFocusActive ? "" : "border-t lg:border-t-0 lg:border-l border-white/[0.06]"
           }`}
         >
-          {/* Halo Aurora sutil apenas no Modo Foco nas Letras */}
+          {/* Halo Aurora sutil via radial-gradient puro no Modo Foco nas Letras (zero artefato blur WebView2 — CORRECOES #07) */}
           {isFocusActive && (
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none overflow-hidden">
-              <div className="w-[520px] h-[520px] rounded-full aurora-cover-aura-1 blur-[110px] opacity-40 pointer-events-none" />
-              <div className="w-[680px] h-[680px] rounded-full aurora-cover-aura-2 blur-[140px] opacity-30 pointer-events-none" />
+            <div className="absolute inset-0 pointer-events-none overflow-hidden">
+              <div
+                className="absolute inset-0 opacity-30 pointer-events-none"
+                style={{
+                  background:
+                    "radial-gradient(circle at 38% 42%, var(--aurora-1-glow) 0%, transparent 58%), radial-gradient(circle at 64% 58%, var(--aurora-2) 0%, transparent 62%)",
+                }}
+              />
             </div>
           )}
 
-          {/* Cabeçalho do Painel Lateral */}
-          <div className="h-14 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0d0f16]/90 backdrop-blur-md z-20">
+          {/* Cabeçalho do Painel Lateral (sem backdrop-blur caro sobre camada animada — CORRECOES #01) */}
+          <div className="h-14 px-4 border-b border-white/[0.06] flex items-center justify-between gap-2 shrink-0 bg-[#0d0f16] z-20">
             <div
               role="tablist"
               aria-label="Visualização da gaveta de reprodução"
@@ -587,7 +659,7 @@ export function NowPlayingDrawer() {
               >
                 <Sliders className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                 <span className="font-mono text-[11px]">
-                  {crossfadeSeconds > 0 ? `${crossfadeSeconds}s` : "Off"}
+                  {crossfadeSeconds > 0 ? `${crossfadeSeconds}s` : "Desl."}
                 </span>
               </button>
 
@@ -618,18 +690,26 @@ export function NowPlayingDrawer() {
                 </button>
               )}
 
-              {!isFocusActive && (
-                <button
-                  type="button"
-                  onClick={toggleSidePanel}
-                  aria-pressed={false}
-                  aria-label="Modo teatro: ocultar painel de fila e letras"
-                  title="Modo Teatro (ocultar painel lateral)"
-                  className="w-8 h-8 rounded-lg bg-[#141722] hover:bg-white/10 border border-[#232735] text-[#8c91a4] hover:text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                >
-                  <PanelRightClose className="w-4 h-4" />
-                </button>
-              )}
+              {/* Mantém posição X fixa do botão Modo Foco (Lei de Fitts — CORRECOES #10): desabilita em vez de desmontar */}
+              <button
+                type="button"
+                disabled={isFocusActive}
+                onClick={toggleSidePanel}
+                aria-pressed={false}
+                aria-label="Modo teatro: ocultar painel de fila e letras"
+                title={
+                  isFocusActive
+                    ? "Saia do Modo Foco para ativar o Modo Teatro"
+                    : "Modo Teatro (ocultar painel lateral)"
+                }
+                className={`w-8 h-8 rounded-lg bg-[#141722] border border-[#232735] text-[#8c91a4] flex items-center justify-center transition-[color,background-color,opacity] shrink-0 ${
+                  isFocusActive
+                    ? "opacity-35 cursor-not-allowed"
+                    : "hover:bg-white/10 hover:text-white cursor-pointer"
+                }`}
+              >
+                <PanelRightClose className="w-4 h-4" />
+              </button>
 
               <button
                 type="button"
@@ -656,6 +736,41 @@ export function NowPlayingDrawer() {
           </div>
         </div>
       )}
-    </div>
+          </div>
+        </div>
+      )}
+
+      {/* Camada única persistente do Modo Vinil (mesma posição na árvore React):
+          - Ao entrar: fundo #07080c opaco + fade/escala suave do VinylStage
+          - Ao sair: o MESMO VinylStage (sem remontar/resetar o disco) dissolve suavemente (180ms) sobre o palco Música/Vídeo já pronto */}
+      {(isVinylMode || (isComingFromVinyl && !isDrawerClosing)) && (
+        <div
+          aria-hidden={!isVinylMode || undefined}
+          className={`fixed inset-x-0 bottom-0 ${
+            isVinylMode && isVinylFullscreen ? "top-0 z-[55]" : "top-10 z-[45]"
+          } flex flex-col min-h-0 overflow-hidden bg-[#07080c] ${
+            isDrawerClosing
+              ? "animate-drawer-out pointer-events-none"
+              : !isVinylMode
+              ? "pointer-events-none animate-vinyl-mode-exit"
+              : ""
+          }`}
+        >
+          <div
+            className={`flex-1 flex flex-col min-h-0 w-full ${
+              isEnteringVinyl && !isDrawerClosing ? "animate-vinyl-mode-enter" : ""
+            }`}
+          >
+            <VinylStage
+              mediaModeSwitcher={MediaModeSwitcher}
+              isFullscreen={isVinylMode && isVinylFullscreen}
+              onToggleFullscreen={toggleVinylFullscreen}
+              onExitFullscreen={exitVinylFullscreen}
+              onCloseDrawer={closeNowPlaying}
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

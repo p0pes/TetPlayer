@@ -172,7 +172,7 @@ const LyricLineRow = React.memo(
     distance,
     isPast,
     hasActiveLine,
-    isFastScrolling,
+    isFastScrolling: _isFastScrolling,
     fontSize,
     isFocusMode,
     isVideoMode,
@@ -206,14 +206,21 @@ const LyricLineRow = React.memo(
         : "text-[#94a3b8] opacity-30 translate-x-0 hover:text-[#e2e8f0] hover:opacity-75";
     }
 
-    const blurStyle = isFastScrolling && !isActive ? "blur-[0.6px]" : "blur-0";
-
+    // Sem blur em dezenas de linhas de texto simultaneamente (evita queda para ~30 FPS no WebView2)
     return (
       <div
         data-lyric-time={line.time}
         ref={isActive ? activeLyricRef : null}
+        role="button"
+        tabIndex={0}
         onClick={() => onSelect(index, line.time)}
-        className={`relative py-2 pl-4 pr-3 -ml-1 rounded-xl cursor-pointer select-none will-change-[transform,opacity] max-w-full text-left leading-relaxed font-bold tracking-[-0.012em] hover:bg-white/[0.04] transition-[transform,opacity,color,background-color] duration-400 ease-[cubic-bezier(0.22,1,0.36,1)] ${scale.syncedLine} ${visualStateClass} ${blurStyle}`}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            onSelect(index, line.time);
+          }
+        }}
+        className={`relative py-2 pl-4 pr-3 -ml-1 rounded-xl cursor-pointer select-none will-change-[transform,opacity] max-w-full text-left leading-relaxed font-bold tracking-[-0.012em] hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] transition-[transform,opacity,color,background-color] duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] ${scale.syncedLine} ${visualStateClass}`}
       >
         {/* Indicador lateral luminoso suave na linha ativa (100% GPU opacity + scaleY, zero reflow) */}
         <span
@@ -311,10 +318,13 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
     isUserScrolledAway,
     isFastScrolling,
     lyricsContainerRef,
+    lyricsTrackRef,
     activeLyricRef,
+    handleManualScrollIntent,
     handleLyricsContainerScroll,
     handleRecenterLyrics,
     recenterIfNotUserScrolling,
+    suppressManualScrollDetection,
     handleLyricClick,
     retryLyrics,
   } = useLyrics({
@@ -325,14 +335,40 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
     showLyrics,
   });
 
-  // Re-centraliza suavemente quando a geometria do painel muda (ex: Música <-> Vídeo, Modo Foco, A-/A+, Romaji)
+  // Re-centraliza suavemente e suprime falsos disparos de scroll manual quando a geometria do painel muda (CORRECOES #10)
   useEffect(() => {
+    suppressManualScrollDetection(450);
     if (activeLyricIndex === -1 || parsedLyrics.length === 0) return;
     const rafId = requestAnimationFrame(() => {
       recenterIfNotUserScrolling();
     });
     return () => cancelAnimationFrame(rafId);
-  }, [isVideoMode, isFocusMode, fontSize, romajiEnabled, romajiLines, recenterIfNotUserScrolling]);
+  }, [
+    isVideoMode,
+    isFocusMode,
+    fontSize,
+    romajiEnabled,
+    romajiLines,
+    recenterIfNotUserScrolling,
+    suppressManualScrollDetection,
+    activeLyricIndex,
+    parsedLyrics.length,
+  ]);
+
+  useEffect(() => {
+    const el = lyricsContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let lastWidth = el.clientWidth;
+    const observer = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? el.clientWidth;
+      if (Math.abs(w - lastWidth) > 4) {
+        lastWidth = w;
+        suppressManualScrollDetection(420);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [lyricsContainerRef, suppressManualScrollDetection]);
 
   const plainLines = useMemo(() => {
     if (parsedLyrics.length > 0 || !lyricsData?.plain) return [];
@@ -447,12 +483,12 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden relative">
-      {/* Barra limpa de leitura: Romaji (quando CJK/Kana/Hangul) + tamanho A- / A+ */}
+      {/* Barra limpa de leitura com scrim superior para contraste total de [あ→A Romaji] + A- / A+ (Seção 6.5.A) */}
       {hasAnyLyrics && !isLoadingLyrics && !lyricsError && (
         <div
           className={`${
             isFocusMode ? "px-6 sm:px-12 lg:px-16" : "px-6 lg:px-8"
-          } pt-3 pb-1.5 shrink-0 z-10`}
+          } pt-3 pb-2.5 shrink-0 z-20 bg-gradient-to-b from-[#0c0e15] via-[#0c0e15]/95 to-[#0c0e15]/80 border-b border-white/[0.04]`}
         >
           <div
             className={`${
@@ -529,13 +565,25 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
         </div>
       )}
 
-      {/* Container com Scroll das Letras + máscara suave no topo e rodapé */}
+      {/* Container com Scroll das Letras + camada GPU translate3d (144 FPS reais) */}
       <div
         ref={lyricsContainerRef}
         onScroll={handleLyricsContainerScroll}
+        onWheel={() => {
+          if (parsedLyrics.length > 0) handleManualScrollIntent();
+        }}
+        onTouchStart={() => {
+          if (parsedLyrics.length > 0) handleManualScrollIntent();
+        }}
+        onPointerDown={(e) => {
+          // Clique na barra de rolagem nativa do container
+          if (parsedLyrics.length > 0 && e.target === e.currentTarget) {
+            handleManualScrollIntent();
+          }
+        }}
         className={`flex-1 overflow-y-auto overflow-x-hidden ${
           isFocusMode ? "px-6 sm:px-12 lg:px-16 py-8" : "px-6 lg:px-8 py-5"
-        } text-left relative scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_90%,transparent_100%)]`}
+        } text-left relative [contain:layout_style] scrollbar-none [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden [mask-image:linear-gradient(to_bottom,transparent_0%,black_6%,black_90%,transparent_100%)]`}
       >
         {isLoadingLyrics ? (
           <div className="h-full min-h-[240px] flex flex-col items-center justify-center gap-3 text-[#71778c] text-center animate-view-fade">
@@ -570,9 +618,10 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
           </div>
         ) : parsedLyrics.length > 0 ? (
           <div
+            ref={lyricsTrackRef}
             className={`${
               isFocusMode ? "max-w-4xl mx-auto py-14 space-y-3" : "py-10 space-y-2"
-            } w-full animate-view-fade`}
+            } w-full will-change-transform`}
           >
             {parsedLyrics.map((line, idx) => {
               const isActive = idx === activeLyricIndex;
@@ -643,7 +692,7 @@ export function LyricsView({ isFocusMode = false, isVideoMode = false }: LyricsV
           <button
             type="button"
             onClick={handleRecenterLyrics}
-            className="flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--accent)] hover:opacity-90 text-white text-xs font-semibold shadow-xl shadow-[var(--accent-glow)] border border-[var(--accent-border)] backdrop-blur-md transition-[opacity,transform] active:scale-95 cursor-pointer"
+            className="flex items-center gap-2 px-4 py-2 rounded-full bg-[var(--accent)] hover:opacity-90 text-white text-xs font-semibold shadow-xl shadow-[var(--accent-glow)]/40 border border-[var(--accent-border)] transition-[opacity,transform] active:scale-95 cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-white" />
             <span>Sincronizar com o áudio</span>

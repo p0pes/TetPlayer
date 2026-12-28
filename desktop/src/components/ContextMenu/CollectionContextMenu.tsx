@@ -139,6 +139,8 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         handleClose();
       }
     }
@@ -151,13 +153,13 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
     }
 
     window.addEventListener("mousedown", handleClickOutside);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleClose);
 
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleClose);
     };
@@ -265,6 +267,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
       <div
         ref={menuRef}
         role="menu"
+        data-context-menu="true"
         aria-label={`Ações para ${title}`}
         style={{
           top: `${safeY}px`,
@@ -308,7 +311,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
           type="button"
           role="menuitem"
           onClick={() => handlePlayAction(false)}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
         >
           <Play className="w-4 h-4 text-[var(--accent-text)] shrink-0 fill-current ml-0.5" />
           <span>{isPlaylist ? "Tocar Playlist" : "Tocar Álbum"}</span>
@@ -319,7 +322,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
           type="button"
           role="menuitem"
           onClick={() => handlePlayAction(true)}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Shuffle className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span>Tocar Aleatório</span>
@@ -330,7 +333,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
           type="button"
           role="menuitem"
           onClick={handleQueueAction}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <ListPlus className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span>Adicionar à Fila</span>
@@ -341,7 +344,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
           type="button"
           role="menuitem"
           onClick={handlePinAction}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Pin className={`w-4 h-4 shrink-0 ${item.isPinned ? "fill-current text-[var(--accent-text)]" : "text-[#8c91a4] group-hover:text-white"}`} />
           <span>{item.isPinned ? "Desafixar do Topo" : "Fixar no Topo"}</span>
@@ -354,7 +357,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
             role="menuitem"
             disabled={downloadState.isDownloading}
             onClick={handleDownloadAction}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
           >
             {downloadState.isDownloading ? (
               <Loader2 className="w-4 h-4 text-[var(--accent)] animate-spin shrink-0" />
@@ -377,7 +380,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
             type="button"
             role="menuitem"
             onClick={handleRemoveDownloadsAction}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-200 hover:bg-rose-500/15 border border-transparent transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-200 hover:bg-rose-500/15 border border-transparent transition-colors cursor-pointer group text-left"
           >
             <Trash2 className="w-4 h-4 text-rose-400 group-hover:scale-110 transition-transform shrink-0" />
             <span>
@@ -394,7 +397,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
             type="button"
             role="menuitem"
             onClick={handleAddAlbumToPlaylistAction}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
           >
             <FolderPlus className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
             <span>Adicionar Álbum à Playlist...</span>
@@ -407,7 +410,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
             type="button"
             role="menuitem"
             onClick={handleEditAction}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
           >
             <Pencil className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
             <span>Editar Playlist</span>
@@ -422,7 +425,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
           type="button"
           role="menuitem"
           onClick={handleCopyLink}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Copy className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span>Copiar Link</span>
@@ -434,7 +437,7 @@ export const CollectionContextMenu = React.memo(function CollectionContextMenu({
             type="button"
             role="menuitem"
             onClick={handleDeleteAction}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-200 hover:bg-rose-500/15 transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-200 hover:bg-rose-500/15 transition-colors cursor-pointer group text-left"
           >
             <Trash2 className="w-4 h-4 text-rose-400 group-hover:text-rose-200 shrink-0" />
             <span>Excluir Playlist</span>

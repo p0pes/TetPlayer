@@ -850,7 +850,7 @@ export function NowPlayingVideo({
                       type="button"
                       onClick={onTogglePlayPause}
                       aria-label={`Reproduzir vídeo de ${track.title}`}
-                      className="w-14 h-14 rounded-full bg-black/70 hover:bg-[var(--accent)] border border-white/25 text-white flex items-center justify-center shadow-2xl transition-all duration-200 hover:scale-105 active:scale-95 cursor-pointer"
+                      className="w-14 h-14 rounded-full bg-black/70 hover:bg-[var(--accent)] border border-white/25 text-white flex items-center justify-center shadow-2xl transition-[transform,background-color,color] duration-200 hover:scale-105 active:scale-95 cursor-pointer"
                     >
                       <Play className="w-6 h-6 fill-current ml-0.5" />
                     </button>

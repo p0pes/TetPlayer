@@ -94,6 +94,8 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         handleClose();
       }
     }
@@ -106,13 +108,13 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
     }
 
     window.addEventListener("mousedown", handleClickOutside);
-    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown, true);
     window.addEventListener("scroll", handleScroll, true);
     window.addEventListener("resize", handleClose);
 
     return () => {
       window.removeEventListener("mousedown", handleClickOutside);
-      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleClose);
     };
@@ -251,6 +253,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
       <div
         ref={menuRef}
         role="menu"
+        data-context-menu="true"
         aria-label={`Ações para ${track.title}`}
         style={{
           top: `${safeY}px`,
@@ -283,7 +286,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
             toggleLike();
             showToast(isLiked ? "Removida das Músicas Curtidas" : "Adicionada às Músicas Curtidas!");
           }}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
         >
           <Heart
             className={`w-4 h-4 shrink-0 group-hover:scale-110 transition-transform ${isLiked ? "text-[var(--accent)] fill-current" : "text-[#8c91a4] group-hover:text-[var(--accent)]"
@@ -298,7 +301,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           role="menuitem"
           disabled={isDownloading}
           onClick={onToggleDownload}
-          className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border border-transparent transition-all text-left ${isDownloading
+          className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border border-transparent transition-colors text-left ${isDownloading
               ? "text-[#8c91a4] cursor-wait"
               : isDownloaded
                 ? "text-rose-400 hover:text-rose-200 hover:bg-rose-500/15 cursor-pointer group"
@@ -326,7 +329,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onPlayNext}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
         >
           <ListPlus className="w-4 h-4 text-[var(--accent-text)] shrink-0 group-hover:scale-110 transition-transform" />
           <span>Tocar a Seguir</span>
@@ -337,7 +340,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onAddToQueue}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <ListMusic className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0 group-hover:scale-110 transition-transform" />
           <span>Adicionar ao Fim da Fila</span>
@@ -348,7 +351,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onStartRadio}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Radio className="w-4 h-4 text-[#8c91a4] group-hover:text-[var(--accent-text)] shrink-0 group-hover:scale-110 transition-transform" />
           <span>Iniciar Rádio desta música</span>
@@ -360,7 +363,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
             type="button"
             role="menuitem"
             onClick={onOpenAlbum}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
           >
             <Disc3 className="w-4 h-4 text-[var(--accent-text)] shrink-0 group-hover:scale-110 transition-transform" />
             <span className="truncate">Ver Álbum {track.album ? `(${track.album})` : ""}</span>
@@ -372,7 +375,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onAddToPlaylist}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[var(--accent-subtle)] hover:border-[var(--accent-border)] border border-transparent transition-colors cursor-pointer group text-left"
         >
           <FolderPlus className="w-4 h-4 text-[var(--accent-text)] shrink-0 group-hover:scale-110 transition-transform" />
           <span>Adicionar à Playlist...</span>
@@ -384,7 +387,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
             type="button"
             role="menuitem"
             onClick={onRemoveFromPlaylist}
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent transition-all cursor-pointer group text-left"
+            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent transition-colors cursor-pointer group text-left"
           >
             <FolderMinus className="w-4 h-4 text-rose-400 shrink-0 group-hover:scale-110 transition-transform" />
             <span>Remover desta playlist</span>
@@ -398,7 +401,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onCopyLink}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Link2 className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span>Copiar Link do YouTube</span>
@@ -409,7 +412,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onCopyInfo}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Copy className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span>Copiar Nome e Artista</span>
@@ -420,7 +423,7 @@ export const TrackContextMenu = React.memo(function TrackContextMenu({
           type="button"
           role="menuitem"
           onClick={onSearchMoreArtist}
-          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-all cursor-pointer group text-left"
+          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-[#c4c8d8] hover:text-white hover:bg-[#1a1e2e] transition-colors cursor-pointer group text-left"
         >
           <Search className="w-4 h-4 text-[#8c91a4] group-hover:text-white shrink-0" />
           <span className="truncate">Ir para o artista ({track.artist})</span>

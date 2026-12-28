@@ -7,9 +7,11 @@ import {
   ListMusic,
   Flame,
   Sparkles,
+  Plus,
   ArrowRight,
 } from "lucide-react";
 import { Playlist, Album } from "../../types";
+import { formatPlaylistSubtitle } from "../../utils/formatters";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { triggerCollectionContextMenu } from "../ContextMenu/CollectionContextMenu";
 import { GridDensity } from "./AlbumCard";
@@ -304,10 +306,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
         kind: "playlist" as const,
         id: pl.id,
         title: pl.title,
-        subtitle:
-          pl.id === "VLLM"
-            ? "Auto-playlist"
-            : pl.track_count || pl.subtitle || "Playlist",
+        subtitle: formatPlaylistSubtitle(pl),
         artworkUrl: pl.artwork_url,
         isPinned: pinnedSet.has(pl.id),
         lastPlayedAt: playlistHistory[pl.id] || 0,
@@ -358,6 +357,20 @@ export const LibraryOverview = React.memo(function LibraryOverview({
     return combined.slice(0, 8);
   }, [playlists, albums, pinnedIds, pinnedSet, playlistHistory, searchQuery]);
 
+  // Evita exibir "Músicas Curtidas" (VLLM) repetida na grade "Suas Playlists" quando ela já está visível no Acesso Rápido (Seção 6.5.C)
+  const isVllmInQuickAccess = useMemo(
+    () => !searchQuery.trim() && quickAccessItems.some((item) => item.id === "VLLM"),
+    [quickAccessItems, searchQuery]
+  );
+
+  const overviewPlaylists = useMemo(
+    () =>
+      isVllmInQuickAccess && playlists.length > 1
+        ? playlists.filter((pl) => pl.id !== "VLLM")
+        : playlists,
+    [playlists, isVllmInQuickAccess]
+  );
+
   return (
     <div className="space-y-8 animate-view-fade">
       {/* Seção 1: Acesso Rápido (Fixados & Ouvidos Recentemente — Grade Sempre Simétrica: 2×4 sm, 3×2 lg, 4×2 xl) */}
@@ -401,23 +414,33 @@ export const LibraryOverview = React.memo(function LibraryOverview({
               {playlists.length}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => onSwitchSection("playlists")}
-            className="flex items-center gap-1.5 text-xs font-semibold text-[#8c91a4] hover:text-[var(--accent-text)] transition-colors cursor-pointer group"
-          >
-            <span>Ver apenas playlists</span>
-            <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={onCreatePlaylist}
+              title="Criar nova playlist"
+              aria-label="Criar nova playlist"
+              className="w-7 h-7 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[#8c91a4] hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onSwitchSection("playlists")}
+              className="flex items-center gap-1.5 text-xs font-semibold text-[#8c91a4] hover:text-[var(--accent-text)] transition-colors cursor-pointer group"
+            >
+              <span>Ver apenas playlists</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+            </button>
+          </div>
         </div>
 
         <PlaylistGridView
-          playlists={playlists}
+          playlists={overviewPlaylists}
           isLoadingPlaylists={isLoadingPlaylists}
           pinnedPlaylistIds={pinnedIds}
           onSelectPlaylist={onSelectPlaylist}
           onTogglePinPlaylist={onTogglePin}
-          onCreatePlaylist={onCreatePlaylist}
           onPlayPlaylistQuick={onPlayPlaylistQuick}
           activeCollectionId={activeCollectionId}
           isPlaying={isPlaying}
@@ -427,6 +450,7 @@ export const LibraryOverview = React.memo(function LibraryOverview({
           sortBy={sortBy}
           density={density}
           hideHeader={true}
+          hideCreateCard={true}
           error={playlistsError}
           onRetry={onRetryPlaylists}
         />

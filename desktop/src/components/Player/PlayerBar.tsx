@@ -86,7 +86,7 @@ export const PlayerBar = memo(function PlayerBar() {
   }, []);
 
   return (
-    <footer className="relative h-20 shrink-0 border-t border-white/[0.06] bg-[#0b0d14]/92 backdrop-blur-md px-3 sm:px-4 md:px-6 flex items-center justify-between gap-2 sm:gap-4 md:gap-6 z-40">
+    <footer className="relative h-20 shrink-0 border-t border-white/[0.06] bg-[#0b0d14]/92 backdrop-blur-md px-2.5 sm:px-4 md:px-6 grid grid-cols-[minmax(0,1fr)_minmax(236px,1.35fr)_minmax(0,1fr)] items-center gap-2 sm:gap-3 md:gap-5 z-40">
       {/* Ambient Edge Glow sincronizado ao Aurora no vidro da PlayerBar (Item 2.6 — sem clipar popovers) */}
       <div
         aria-hidden="true"
@@ -98,20 +98,23 @@ export const PlayerBar = memo(function PlayerBar() {
       </div>
 
       {/* Faixa Atual e Mini Player Isolado na Extrema Esquerda */}
-      <div className="relative z-10 flex items-center gap-2 sm:gap-3 w-[28%] min-w-0 max-w-[280px]">
+      <div className="relative z-10 flex items-center gap-1.5 sm:gap-2.5 min-w-0 max-w-[300px]">
         {/* Botão Mini Player Isolado em Destaque na Extrema Esquerda */}
         <button
+          type="button"
           onClick={toggleMiniPlayer}
-          title="Modo Mini Player Flutuante (Always-on-Top / PiP)"
+          title="Modo Mini Player Flutuante (Ctrl+M)"
           aria-label="Modo Mini Player"
-          className="p-1.5 sm:p-2 rounded-xl text-[#8c91a4] hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] hover:border-[var(--accent-border)] transition-all cursor-pointer shrink-0 group mr-0.5 sm:mr-1"
+          className="p-1.5 sm:p-2 rounded-xl text-[#8c91a4] hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] hover:border-[var(--accent-border)] transition-colors cursor-pointer shrink-0 group"
         >
-          <Tv className="w-4 h-4 group-hover:scale-105 group-hover:text-[var(--accent-text)] transition-all" />
+          <Tv className="w-4 h-4 group-hover:scale-105 group-hover:text-[var(--accent-text)] transition-[transform,color]" />
         </button>
 
-        <div
+        <button
+          type="button"
           onClick={toggleNowPlaying}
-          className="w-10 h-10 sm:w-12 sm:h-12 rounded-lg bg-[#161924] border border-white/[0.07] overflow-hidden shrink-0 flex items-center justify-center cursor-pointer group relative shadow-md"
+          aria-label={isDrawerOpen ? "Recolher gaveta de reprodução" : "Abrir gaveta de reprodução"}
+          className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 rounded-lg bg-[#161924] border border-white/[0.07] overflow-hidden shrink-0 flex items-center justify-center cursor-pointer group relative shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           title={isDrawerOpen ? "Recolher gaveta de reprodução" : "Abrir gaveta de reprodução"}
         >
           {currentTrack?.artwork_url || currentTrack?.id ? (
@@ -126,11 +129,19 @@ export const PlayerBar = memo(function PlayerBar() {
           ) : (
             <Music className="w-5 h-5 text-[#5e6479]" />
           )}
-        </div>
+        </button>
 
         <div
+          role="button"
+          tabIndex={0}
           onClick={toggleNowPlaying}
-          className="min-w-0 flex-1 overflow-hidden cursor-pointer"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              toggleNowPlaying();
+            }
+          }}
+          className="min-w-0 flex-1 overflow-hidden cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
           title={isDrawerOpen ? "Recolher gaveta de reprodução" : "Abrir gaveta de reprodução"}
         >
           <div key={currentTrack?.id || "empty-meta"} className="animate-view-fade">
@@ -141,8 +152,24 @@ export const PlayerBar = memo(function PlayerBar() {
             </div>
             <p className="text-[11px] text-[#8c91a4] truncate">
               <span
+                role={currentTrack?.artist ? "button" : undefined}
+                tabIndex={currentTrack?.artist ? 0 : undefined}
                 onClick={(e) => {
                   if (currentTrack?.artist) {
+                    e.stopPropagation();
+                    window.dispatchEvent(
+                      new CustomEvent("tetplayer:search-artist", {
+                        detail: {
+                          query: currentTrack.artist,
+                          artistId: currentTrack.artist_id,
+                        },
+                      })
+                    );
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (currentTrack?.artist && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
                     e.stopPropagation();
                     window.dispatchEvent(
                       new CustomEvent("tetplayer:search-artist", {
@@ -157,7 +184,7 @@ export const PlayerBar = memo(function PlayerBar() {
                 title={currentTrack?.artist ? `Ir para o artista ${currentTrack.artist}` : undefined}
                 className={
                   currentTrack?.artist
-                    ? "hover:text-white hover:underline cursor-pointer transition-colors"
+                    ? "hover:text-white hover:underline cursor-pointer transition-colors focus-visible:outline-none focus-visible:underline"
                     : ""
                 }
               >
@@ -173,7 +200,7 @@ export const PlayerBar = memo(function PlayerBar() {
             onClick={toggleLike}
             title={isLiked ? "Remover dos favoritos (Descurtir)" : "Adicionar às Músicas Curtidas"}
             aria-label={isLiked ? "Descurtir música" : "Curtir música"}
-            className={`p-1.5 rounded-xl transition-all cursor-pointer shrink-0 ml-1 ${
+            className={`p-1.5 rounded-xl transition-[color,transform,background-color] cursor-pointer shrink-0 ${
               isLiked
                 ? "text-[var(--accent)] hover:scale-110 drop-shadow-[0_0_8px_var(--accent-glow)]"
                 : "text-[#71778c] hover:text-white hover:bg-[#1a1d28]"
@@ -189,15 +216,15 @@ export const PlayerBar = memo(function PlayerBar() {
       </div>
 
       {/* Controles Centrais e Scrubber */}
-      <div className="relative z-10 flex-1 min-w-0 max-w-xl flex flex-col items-center justify-center gap-1 sm:gap-1.5 px-1 sm:px-2">
-        <div className="flex items-center gap-1.5 sm:gap-2.5 md:gap-3">
+      <div className="relative z-10 w-full min-w-0 max-w-xl justify-self-center flex flex-col items-center justify-center gap-1 sm:gap-1.5 px-0.5 sm:px-2">
+        <div className="flex items-center gap-1 sm:gap-2 md:gap-3">
           {/* Modo Aleatório (Shuffle) */}
           <button
             onClick={toggleShuffle}
             aria-label="Modo aleatório"
             aria-pressed={isShuffle}
             title={`Modo Aleatório [S] (${isShuffle ? "Ativado" : "Desativado"})`}
-            className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer relative shrink-0 ${
+            className={`p-1.5 sm:p-2 rounded-lg transition-[transform,background-color,color] cursor-pointer relative shrink-0 ${
               isShuffle
                 ? "text-[var(--accent-text)] bg-[var(--accent-subtle)] border border-[var(--accent-border)] shadow-[0_0_10px_var(--accent-glow)]"
                 : "text-[#71778c] hover:text-white hover:bg-[#1a1d28]"
@@ -264,7 +291,7 @@ export const PlayerBar = memo(function PlayerBar() {
                 ? "Repetir Toda a Fila"
                 : "Repetir Música Atual"
             }`}
-            className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer relative shrink-0 ${
+            className={`p-1.5 sm:p-2 rounded-lg transition-[transform,background-color,color] cursor-pointer relative shrink-0 ${
               repeatMode !== "off"
                 ? "text-[var(--accent-text)] bg-[var(--accent-subtle)] border border-[var(--accent-border)] shadow-[0_0_10px_var(--accent-glow)]"
                 : "text-[#71778c] hover:text-white hover:bg-[#1a1d28]"
@@ -286,7 +313,7 @@ export const PlayerBar = memo(function PlayerBar() {
             aria-label="Autoplay Infinito / Rádio Contínua"
             aria-pressed={isAutoplayRadio}
             title={`Autoplay Infinito / Rádio Contínua (${isAutoplayRadio ? "Ativado" : "Desativado"})`}
-            className={`p-1.5 sm:p-2 rounded-lg transition-all cursor-pointer relative shrink-0 ${
+            className={`p-1.5 sm:p-2 rounded-lg transition-[transform,background-color,color] cursor-pointer relative shrink-0 ${
               isAutoplayRadio
                 ? "text-[var(--accent-text)] bg-[var(--accent-subtle)] border border-[var(--accent-border)] shadow-[0_0_10px_var(--accent-glow)]"
                 : "text-[#71778c] hover:text-white hover:bg-[#1a1d28]"
@@ -307,24 +334,27 @@ export const PlayerBar = memo(function PlayerBar() {
         />
       </div>
 
-      {/* Fila, Letras, Sleep Timer, Mobile Hub, Saída de Áudio & Volume (100% Iconográfico + Scroll 0-Cliques) */}
-      <div className="relative z-10 flex items-center justify-end gap-1 sm:gap-1.5 w-[31%] min-w-0 max-w-[360px]">
-        {/* Visualizador de Áudio Mini Silencioso (Sem Rótulo Textual) */}
-        <div
-          title={isPlaying ? "Reproduzindo áudio" : "Áudio em pausa"}
-          className="hidden 2xl:flex items-center justify-center px-2 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.06] shrink-0"
-        >
-          <SpectrumVisualizer isPlaying={isPlaying} track={currentTrack} variant="mini" barCount={4} />
-        </div>
+      {/* Fila, Letras, Temporizador, Mobile Hub, Saída de Áudio & Volume (100% Iconográfico + Responsivo sem colisão em 800px) */}
+      <div className="relative z-10 flex items-center justify-end gap-0.5 sm:gap-1 md:gap-1.5 min-w-0 justify-self-end">
+        {/* Visualizador Mini (oculto quando pausado ou com a gaveta aberta — Seção 6.5.C) */}
+        {isPlaying && !isDrawerOpen && (
+          <div
+            title="Reproduzindo áudio"
+            className="hidden 2xl:flex items-center justify-center px-1.5 py-1 shrink-0 opacity-85 animate-view-fade"
+          >
+            <SpectrumVisualizer isPlaying={isPlaying} track={currentTrack} variant="mini" barCount={4} />
+          </div>
+        )}
 
         {/* Botão Fila de Reprodução (Somente-Ícone c/ Ponto Luminoso) */}
         <button
+          type="button"
           onClick={toggleShowQueue}
           disabled={!currentTrack}
           aria-label="Exibir fila de reprodução"
           aria-pressed={isDrawerOpen && nowPlayingTab === "queue"}
           title="Fila de Reprodução [Q]"
-          className={`p-2 rounded-lg transition-all cursor-pointer relative disabled:opacity-30 shrink-0 ${
+          className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer relative disabled:opacity-30 shrink-0 ${
             isDrawerOpen && nowPlayingTab === "queue"
               ? "text-[var(--accent-text)] bg-[var(--accent-subtle)] border border-[var(--accent-border)] shadow-[0_0_10px_var(--accent-glow)]"
               : "text-[#8c91a4] hover:text-white hover:bg-[#1a1d28]"
@@ -338,12 +368,13 @@ export const PlayerBar = memo(function PlayerBar() {
 
         {/* Botão Letras Sincronizadas (Somente-Ícone c/ Ponto Luminoso) */}
         <button
+          type="button"
           onClick={toggleShowLyrics}
           disabled={!currentTrack}
           aria-label="Exibir letras sincronizadas"
           aria-pressed={isDrawerOpen && nowPlayingTab === "lyrics"}
           title="Letras Sincronizadas [L]"
-          className={`p-2 rounded-lg transition-all cursor-pointer relative disabled:opacity-30 shrink-0 ${
+          className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer relative disabled:opacity-30 shrink-0 ${
             isDrawerOpen && nowPlayingTab === "lyrics"
               ? "text-[var(--accent-text)] bg-[var(--accent-subtle)] border border-[var(--accent-border)] shadow-[0_0_10px_var(--accent-glow)]"
               : "text-[#8c91a4] hover:text-white hover:bg-[#1a1d28]"
@@ -355,7 +386,7 @@ export const PlayerBar = memo(function PlayerBar() {
           )}
         </button>
 
-        {/* Temporizador de Suspensão (Sleep Timer com Fade-Out — Item 4.4) */}
+        {/* Temporizador de Suspensão (Item 4.4) */}
         <SleepTimerControl
           mode={sleepTimerMode}
           endAt={sleepTimerEndAt}
@@ -364,7 +395,7 @@ export const PlayerBar = memo(function PlayerBar() {
           onCancel={cancelSleepTimer}
         />
 
-        {/* Botão TetPlayer Mobile Hub (Conexão Wi-Fi / Roteamento Celular) */}
+        {/* Botão TetPlayer Mobile Hub (oculta em larguras mínimas quando inativo para preservar folga na PlayerBar) */}
         <button
           type="button"
           onClick={openMobileHubModal}
@@ -377,7 +408,11 @@ export const PlayerBar = memo(function PlayerBar() {
               ? `Celular conectado (${connectedMobileCount}) — Clique para gerenciar`
               : "Conectar TetPlayer Mobile (Wi-Fi / Bluetooth)"
           }
-          className={`p-2 rounded-lg transition-colors cursor-pointer relative shrink-0 ${
+          className={`p-1.5 sm:p-2 rounded-lg transition-colors cursor-pointer relative shrink-0 ${
+            outputRoute === "MOBILE_PHONE" || connectedMobileCount > 0
+              ? "inline-flex"
+              : "hidden lg:inline-flex"
+          } ${
             outputRoute === "MOBILE_PHONE"
               ? "text-emerald-400 bg-emerald-500/15 border border-emerald-500/40"
               : connectedMobileCount > 0
@@ -401,6 +436,7 @@ export const PlayerBar = memo(function PlayerBar() {
           className="flex items-center gap-1 sm:gap-1.5 shrink-0 py-1"
         >
           <button
+            type="button"
             onClick={toggleMute}
             aria-label={isMuted ? "Desativar mudo" : "Ativar mudo"}
             title="Mudo [M]"
@@ -419,7 +455,7 @@ export const PlayerBar = memo(function PlayerBar() {
             aria-valuemin={0}
             aria-valuemax={1}
             aria-valuenow={isMuted ? 0 : volume}
-            className="w-16 sm:w-20 md:w-24 h-1 bg-[#232733] rounded-full accent-[var(--accent)] cursor-pointer"
+            className="w-12 sm:w-16 md:w-20 lg:w-24 h-1 bg-[#232733] rounded-full accent-[var(--accent)] cursor-pointer"
           />
         </div>
       </div>

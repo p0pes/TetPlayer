@@ -101,7 +101,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={this.handleReload}
-                className="flex-1 flex items-center justify-center gap-2 bg-[var(--accent,#ef4444)] hover:opacity-90 text-white font-semibold text-xs py-2.5 px-4 rounded-xl transition-all cursor-pointer shadow-md"
+                className="flex-1 flex items-center justify-center gap-2 bg-[var(--accent,#ef4444)] hover:opacity-90 text-white font-semibold text-xs py-2.5 px-4 rounded-xl transition-colors cursor-pointer shadow-md"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 <span>Recarregar TetPlayer</span>
@@ -110,7 +110,7 @@ export class ErrorBoundary extends Component<Props, State> {
               <button
                 type="button"
                 onClick={this.handleResetAndReload}
-                className="flex items-center justify-center gap-2 bg-[#1e2333] hover:bg-red-950/40 border border-[#2d344d] hover:border-red-500/30 text-[#8c91a4] hover:text-red-300 font-semibold text-xs py-2.5 px-3 rounded-xl transition-all cursor-pointer"
+                className="flex items-center justify-center gap-2 bg-[#1e2333] hover:bg-red-950/40 border border-[#2d344d] hover:border-red-500/30 text-[#8c91a4] hover:text-red-300 font-semibold text-xs py-2.5 px-3 rounded-xl transition-colors cursor-pointer"
                 title="Limpar dados locais temporários e recarregar"
               >
                 <Trash2 className="w-3.5 h-3.5" />

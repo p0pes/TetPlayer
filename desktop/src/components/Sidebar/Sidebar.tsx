@@ -15,8 +15,13 @@ import {
   Play,
   Pause,
   X,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { Playlist, Album, AuthSession, ActiveTab } from "../../types";
+import { SettingsService } from "../../services/settings";
+import { useUiDensity } from "../../hooks/useUiDensity";
+import { formatPlaylistSubtitle } from "../../utils/formatters";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { triggerCollectionContextMenu } from "../ContextMenu/CollectionContextMenu";
 
@@ -59,6 +64,8 @@ interface SidebarProps {
   playlistHistory: Record<string, number>;
   pinnedPlaylistIds: string[];
   setPinnedPlaylistIds: React.Dispatch<React.SetStateAction<string[]>>;
+  hideCollectionFilterPills?: boolean;
+  externalFilterMode?: SidebarFilterMode;
 }
 
 const SubtleWaveIndicator = React.memo(function SubtleWaveIndicator({
@@ -224,9 +231,13 @@ export const Sidebar = React.memo(function Sidebar({
   playlistHistory,
   pinnedPlaylistIds,
   setPinnedPlaylistIds,
+  hideCollectionFilterPills = false,
+  externalFilterMode,
 }: SidebarProps) {
+  const uiDensity = useUiDensity();
   // Filtro rápido por tipo: Tudo | Playlists | Álbuns
-  const [filterMode, setFilterMode] = useState<SidebarFilterMode>("all");
+  const [internalFilterMode, setFilterMode] = useState<SidebarFilterMode>("all");
+  const filterMode = hideCollectionFilterPills && externalFilterMode ? externalFilterMode : internalFilterMode;
 
   // Lupa compacta de busca rápida na coleção
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -263,21 +274,14 @@ export const Sidebar = React.memo(function Sidebar({
 
   const pinnedSet = useMemo(() => new Set(pinnedPlaylistIds), [pinnedPlaylistIds]);
 
-  // Constrói itens unificados de Playlists + Álbuns
+  // Constrói itens unificados de Playlists + Álbuns (preservando autor e 100% PT-BR — Seção 6.5.B)
   const allCollectionItems = useMemo<SidebarCollectionItem[]>(() => {
     const playlistList = Array.isArray(playlists) ? playlists : [];
     const playlistItems: SidebarCollectionItem[] = playlistList.filter((pl) => pl && pl.id).map((pl) => ({
       kind: "playlist",
       id: pl.id,
       title: pl.title,
-      subtitle:
-        pl.id === "VLLM"
-          ? "Auto-playlist"
-          : pl.track_count
-          ? /^\d+$/.test(String(pl.track_count).trim())
-            ? `${pl.track_count} músicas`
-            : pl.track_count
-          : pl.subtitle || "Playlist",
+      subtitle: formatPlaylistSubtitle(pl),
       artworkUrl: pl.artwork_url,
       playlist: pl,
     }));
@@ -562,8 +566,241 @@ export const Sidebar = React.memo(function Sidebar({
 
   const isCollectionLoading = isLoadingPlaylists || isLoadingAlbums;
 
+  // Sidebar Redimensionável (200–320px), Trilho Compacto 72px (Item 2.14) e Auto-Colapso < 960px (CORRECOES #05)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    SettingsService.getSetting("sidebarWidth")
+  );
+  const [userCollapsed, setUserCollapsed] = useState<boolean>(() =>
+    SettingsService.getSetting("sidebarCollapsed")
+  );
+  const [isAutoNarrow, setIsAutoNarrow] = useState<boolean>(() =>
+    typeof window !== "undefined" && window.innerWidth > 0 && window.innerWidth < 960
+  );
+  const [narrowManualExpanded, setNarrowManualExpanded] = useState(false);
+  const isCollapsed = userCollapsed || (isAutoNarrow && !narrowManualExpanded);
+  const isResizingRef = useRef(false);
+  const latestWidthRef = useRef(sidebarWidth);
+  latestWidthRef.current = sidebarWidth;
+
+  useEffect(() => {
+    return SettingsService.subscribe((s, key) => {
+      if (!key || key === "sidebarWidth") {
+        setSidebarWidth(s.sidebarWidth);
+      }
+      if (!key || key === "sidebarCollapsed") {
+        setUserCollapsed(s.sidebarCollapsed);
+        if (s.sidebarCollapsed) {
+          setNarrowManualExpanded(false);
+        }
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      const narrow = window.innerWidth > 0 && window.innerWidth < 960;
+      setIsAutoNarrow((prev) => {
+        if (prev !== narrow) {
+          setNarrowManualExpanded(false);
+        }
+        return narrow;
+      });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.dispatchEvent(
+      new CustomEvent("tetplayer:sidebar-effective-collapsed", { detail: isCollapsed })
+    );
+  }, [isCollapsed]);
+
+  const handleToggleCollapse = useCallback(() => {
+    if (isAutoNarrow && !SettingsService.getSetting("sidebarCollapsed")) {
+      setNarrowManualExpanded((prev) => !prev);
+      return;
+    }
+    setNarrowManualExpanded(false);
+    SettingsService.updateSetting("sidebarCollapsed", !SettingsService.getSetting("sidebarCollapsed"));
+  }, [isAutoNarrow]);
+
+  const rowPaddingClass =
+    uiDensity === "compact"
+      ? "px-1.5 py-1"
+      : uiDensity === "comfortable"
+      ? "px-2 py-2"
+      : "px-1.5 py-1.5";
+
+  const handleResizePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    isResizingRef.current = true;
+    const startX = e.clientX;
+    const startW = latestWidthRef.current;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!isResizingRef.current) return;
+      const next = Math.max(200, Math.min(320, Math.round(startW + (ev.clientX - startX))));
+      latestWidthRef.current = next;
+      setSidebarWidth(next);
+      window.dispatchEvent(new CustomEvent("tetplayer:sidebar-live-width", { detail: next }));
+    };
+
+    const onUp = () => {
+      if (!isResizingRef.current) return;
+      isResizingRef.current = false;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      SettingsService.updateSetting("sidebarWidth", latestWidthRef.current);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }, []);
+
+  const handleResizeDoubleClick = useCallback(() => {
+    SettingsService.updateSetting("sidebarWidth", 256);
+  }, []);
+
+  if (isCollapsed) {
+    const railItems = [...pinnedItems, ...unpinnedItems];
+    return (
+      <aside
+        data-testid="sidebar-rail"
+        style={{ width: 72 }}
+        className="relative bg-[#0c0e15]/85 border-r border-white/[0.06] flex flex-col items-center justify-between py-3 px-2 select-none shrink-0"
+      >
+        <div
+          aria-hidden="true"
+          data-testid="ambient-sidebar-glow-layer"
+          className="absolute inset-0 pointer-events-none overflow-hidden z-0"
+        >
+          <div className="absolute inset-0 ambient-sidebar-glow" />
+          <div className="absolute inset-y-0 right-0 w-px ambient-sidebar-edge" />
+        </div>
+
+        <div className="relative z-10 flex flex-col items-center gap-2 w-full flex-1 min-h-0">
+          <nav className="flex flex-col items-center gap-1.5 w-full">
+            <button
+              type="button"
+              onClick={() => setActiveTab("library")}
+              title="Biblioteca"
+              aria-label="Biblioteca"
+              className={`w-11 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeTab === "library"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)]"
+                  : "text-[#8c91a4] hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <Library className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("search")}
+              title="Buscar no YT Music"
+              aria-label="Buscar no YT Music"
+              className={`w-11 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeTab === "search"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)]"
+                  : "text-[#8c91a4] hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <Search className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab("stats")}
+              title="Estatísticas"
+              aria-label="Estatísticas"
+              className={`w-11 h-10 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                activeTab === "stats"
+                  ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)]"
+                  : "text-[#8c91a4] hover:text-white hover:bg-white/5"
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" />
+            </button>
+          </nav>
+
+          <div className="w-8 border-t border-white/[0.08] my-1 shrink-0" />
+
+          {/* Mini-capas da Coleção no Trilho Compacto */}
+          <div className="flex-1 w-full overflow-y-auto scrollbar-none flex flex-col items-center gap-2 py-1">
+            {railItems.map((item) => {
+              const isSelected = isItemSelected(item);
+              const isActivePlaying = activeCollectionId === item.id;
+              return (
+                <div
+                  key={`${item.kind}-${item.id}`}
+                  onClick={() => handleSelectItem(item)}
+                  onContextMenu={(e) => handleItemContextMenu(e, item)}
+                  title={`${item.title}${item.subtitle ? ` • ${item.subtitle}` : ""}`}
+                  className={`p-1 rounded-xl transition-colors cursor-pointer group ${
+                    isSelected
+                      ? "bg-white/[0.10] ring-1 ring-[var(--accent-border)]"
+                      : "hover:bg-white/[0.05]"
+                  }`}
+                >
+                  <SidebarItemThumbnail
+                    item={item}
+                    isSelected={isSelected}
+                    isActivePlaying={isActivePlaying}
+                    isPlaying={Boolean(isPlaying)}
+                    onQuickPlay={(e) => handleQuickPlayItem(item, e)}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="relative z-10 pt-2 border-t border-white/[0.06] w-full flex flex-col items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleToggleCollapse}
+            title="Expandir barra lateral (Ctrl+B)"
+            aria-label="Expandir barra lateral"
+            className="w-9 h-8 rounded-lg text-[#8c91a4] hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <PanelLeftOpen className="w-4 h-4" />
+          </button>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Configurações do TetPlayer (Ctrl+,)"
+              aria-label="Abrir configurações"
+              className="w-9 h-8 rounded-lg text-[#8c91a4] hover:text-white hover:bg-white/5 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </aside>
+    );
+  }
+
   return (
-    <aside className="relative w-64 bg-[#0c0e15]/85 border-r border-white/[0.06] flex flex-col justify-between p-4 select-none shrink-0">
+    <aside
+      style={{ width: sidebarWidth }}
+      className="relative bg-[#0c0e15]/85 border-r border-white/[0.06] flex flex-col justify-between p-4 select-none shrink-0"
+    >
+      {/* Alça lateral invisível para redimensionamento suave (200px–320px, duplo-clique reseta 256px) */}
+      <div
+        data-testid="sidebar-resize-handle"
+        onPointerDown={handleResizePointerDown}
+        onDoubleClick={handleResizeDoubleClick}
+        title="Arraste para redimensionar a barra lateral (duplo clique restaura o padrão)"
+        className="absolute inset-y-0 -right-0.5 w-1.5 z-30 cursor-col-resize hover:bg-[var(--accent)]/45 active:bg-[var(--accent)] transition-colors"
+      />
       {/* Ambient Sidebar & Edge Glow sincronizado ao Aurora da capa (Item 2.6 — 0% CPU extra) */}
       <div
         aria-hidden="true"
@@ -579,7 +816,7 @@ export const Sidebar = React.memo(function Sidebar({
         <nav className="space-y-1">
           <button
             onClick={() => setActiveTab("library")}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "library"
                 ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] shadow-sm"
                 : "text-[#8c91a4] hover:text-white hover:bg-white/5"
@@ -591,7 +828,7 @@ export const Sidebar = React.memo(function Sidebar({
 
           <button
             onClick={() => setActiveTab("search")}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "search"
                 ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] shadow-sm"
                 : "text-[#8c91a4] hover:text-white hover:bg-white/5"
@@ -603,7 +840,7 @@ export const Sidebar = React.memo(function Sidebar({
 
           <button
             onClick={() => setActiveTab("stats")}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
               activeTab === "stats"
                 ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] shadow-sm"
                 : "text-[#8c91a4] hover:text-white hover:bg-white/5"
@@ -658,10 +895,20 @@ export const Sidebar = React.memo(function Sidebar({
                   className={`w-3.5 h-3.5 ${isCollectionLoading ? "animate-spin" : ""}`}
                 />
               </button>
+              <button
+                type="button"
+                onClick={handleToggleCollapse}
+                title="Recolher para trilho compacto (Ctrl+B)"
+                aria-label="Recolher barra lateral"
+                className="text-[#71778c] hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/5 cursor-pointer"
+              >
+                <PanelLeftClose className="w-3.5 h-3.5" />
+              </button>
             </div>
           </div>
 
-          {/* Linha 2: Pílulas de Filtro Rápido [Tudo] [Playlists] [Álbuns] */}
+          {/* Linha 2: Pílulas de Filtro Rápido [Tudo] [Playlists] [Álbuns] (oculta quando a grade da Biblioteca já exibe a barra unificada — Seção 6.5.C) */}
+          {!hideCollectionFilterPills && (
           <div className="px-1 mb-2.5 shrink-0">
             <div
               role="tablist"
@@ -701,6 +948,7 @@ export const Sidebar = React.memo(function Sidebar({
               })}
             </div>
           </div>
+          )}
 
           {/* Input de Busca Rápida Inline (Lupa Compacta) */}
           {(isSearchOpen || sidebarSearch) && (
@@ -780,9 +1028,17 @@ export const Sidebar = React.memo(function Sidebar({
                         <div
                           key={`${item.kind}-${item.id}`}
                           data-pinned-row-index={idx}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => handleSelectItem(item)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              handleSelectItem(item);
+                            }
+                          }}
                           onContextMenu={(e) => handleItemContextMenu(e, item)}
-                          className={`w-full flex items-center justify-between gap-1.5 px-1.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer group relative ${
+                          className={`w-full flex items-center justify-between gap-1.5 ${rowPaddingClass} rounded-xl text-xs transition-colors cursor-pointer group relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                             isDraggingThis ? "opacity-35 scale-[0.98] " : ""
                           }${
                             isSelected
@@ -863,7 +1119,7 @@ export const Sidebar = React.memo(function Sidebar({
                               onClick={(e) => togglePinItem(item.id, e)}
                               title="Desafixar do topo"
                               aria-label={`Desafixar ${item.title}`}
-                              className="p-1 rounded text-[var(--accent-text)]/70 group-hover:text-[var(--accent-text)] hover:bg-white/10 transition-all cursor-pointer"
+                              className="p-1 rounded text-[var(--accent-text)]/70 group-hover:text-[var(--accent-text)] hover:bg-white/10 transition-colors cursor-pointer"
                             >
                               <Pin className="w-3 h-3 fill-current" />
                             </button>
@@ -911,9 +1167,17 @@ export const Sidebar = React.memo(function Sidebar({
                   return (
                     <div
                       key={`${item.kind}-${item.id}`}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => handleSelectItem(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          handleSelectItem(item);
+                        }
+                      }}
                       onContextMenu={(e) => handleItemContextMenu(e, item)}
-                      className={`w-full flex items-center justify-between gap-1.5 px-1.5 py-1.5 rounded-xl text-xs transition-all cursor-pointer group ${
+                      className={`w-full flex items-center justify-between gap-1.5 ${rowPaddingClass} rounded-xl text-xs transition-colors cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                         isSelected
                           ? "bg-[#1a1d28] text-white font-semibold border border-[var(--accent-border)]"
                           : "text-[#8c91a4] hover:text-white hover:bg-white/5 border border-transparent"
@@ -956,7 +1220,7 @@ export const Sidebar = React.memo(function Sidebar({
                           onClick={(e) => togglePinItem(item.id, e)}
                           title="Fixar no topo"
                           aria-label={`Fixar ${item.title}`}
-                          className="p-1 rounded text-[#71778c] hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white/10 transition-all cursor-pointer shrink-0"
+                          className="p-1 rounded text-[#71778c] hover:text-white opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white/10 transition-colors cursor-pointer shrink-0"
                         >
                           <Pin className="w-3 h-3" />
                         </button>
@@ -1034,7 +1298,7 @@ export const Sidebar = React.memo(function Sidebar({
             <button
               onClick={onGoogleLogin}
               disabled={isCheckingAuth}
-              className="w-full py-1.5 px-2.5 rounded-lg bg-[var(--accent)] hover:opacity-90 active:scale-[0.99] text-white text-[11px] font-semibold transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5"
+              className="w-full py-1.5 px-2.5 rounded-lg bg-[var(--accent)] hover:opacity-90 active:scale-[0.99] text-white text-[11px] font-semibold transition-colors shadow-md cursor-pointer flex items-center justify-center gap-1.5"
             >
               Conectar Conta Google
             </button>

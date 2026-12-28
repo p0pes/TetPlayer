@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
-  ArrowLeft,
   Mic2,
   Play,
   Pause,
@@ -24,11 +24,21 @@ import {
 } from "lucide-react";
 import { Album, ArtistDetail, Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
+import {
+  formatCollectionDuration,
+  formatTrackCount,
+  parseDurationToSeconds,
+} from "../../utils/formatters";
 import { triggerTrackContextMenu, triggerPlayNext } from "../../context/PlayerContext";
 import { useLikedTrack } from "../../services/likes";
 import { useTrackDownload } from "../../services/downloads";
 import { useNetworkStatus } from "../../services/network";
+import { UiDensity } from "../../services/settings";
+import { useUiDensity } from "../../hooks/useUiDensity";
 import { AlbumCard } from "./AlbumCard";
+import { StickyCollectionHeader } from "./StickyCollectionHeader";
+
+const VIRTUALIZE_THRESHOLD = 40;
 
 export type ArtistSortOption =
   | "popular"
@@ -49,18 +59,6 @@ const sortOptionLabels: Record<ArtistSortOption, string> = {
   duration_desc: "Duração (Mais longas)",
   duration_asc: "Duração (Mais curtas)",
 };
-
-function parseDurationToSeconds(duration?: string, durationSeconds?: number): number {
-  if (typeof durationSeconds === "number" && !isNaN(durationSeconds)) {
-    return durationSeconds;
-  }
-  if (!duration) return 0;
-  const parts = duration.split(":").map(Number);
-  if (parts.some(isNaN)) return 0;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return 0;
-}
 
 const SubtleWaveIndicator = React.memo(function SubtleWaveIndicator({
   isPlaying,
@@ -104,6 +102,7 @@ interface ArtistTrackRowProps {
   isCurrent: boolean;
   isPlaying: boolean;
   isLoadingThis: boolean;
+  density: UiDensity;
   onPlayTrack: (track: Track, index: number, customQueue?: Track[]) => void;
   onTogglePlayPause?: () => void;
 }
@@ -116,6 +115,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
   isCurrent,
   isPlaying,
   isLoadingThis,
+  density,
   onPlayTrack,
   onTogglePlayPause,
 }: ArtistTrackRowProps) {
@@ -134,13 +134,39 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
 
   const isUnavailableOffline = !isOnline && !isTrackDownloaded;
 
+  const activateTrack = () => {
+    if (isCurrent && onTogglePlayPause) {
+      onTogglePlayPause();
+    } else {
+      onPlayTrack(track, idx, displayedTracks);
+    }
+  };
+
+  const rowHeightClass =
+    density === "compact"
+      ? "h-[42px] px-2.5 rounded-lg"
+      : density === "comfortable"
+        ? "min-h-[62px] py-3 px-3.5 rounded-xl"
+        : "min-h-[54px] py-2 px-3 rounded-xl";
+
+  const thumbClass =
+    density === "compact"
+      ? "w-7 h-7 rounded-md"
+      : density === "comfortable"
+        ? "w-11 h-11 rounded-lg"
+        : "w-10 h-10 rounded-lg";
+
   return (
     <div
-      onClick={() => {
-        if (isCurrent && onTogglePlayPause) {
-          onTogglePlayPause();
-        } else {
-          onPlayTrack(track, idx, displayedTracks);
+      role="button"
+      tabIndex={0}
+      aria-label={`Tocar ${track.title} de ${track.artist || displayName}`}
+      onClick={activateTrack}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          activateTrack();
         }
       }}
       onContextMenu={(e) => {
@@ -148,7 +174,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
         e.stopPropagation();
         triggerTrackContextMenu(e, track);
       }}
-      className={`flex items-center justify-between py-2.5 px-3 rounded-xl transition-all cursor-pointer group ${
+      className={`flex items-center justify-between ${rowHeightClass} transition-colors cursor-pointer group focus:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] ${
         isCurrent
           ? "bg-[#181b28] text-[var(--accent-text)]"
           : "hover:bg-white/[0.04] text-zinc-300 hover:text-white"
@@ -179,7 +205,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
         </div>
 
         {/* Capa da Faixa */}
-        <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#161824] border border-white/5 shrink-0 flex items-center justify-center">
+        <div className={`${thumbClass} overflow-hidden bg-[#161824] border border-white/5 shrink-0 flex items-center justify-center`}>
           {track.artwork_url ? (
             <img
               src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
@@ -199,7 +225,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <p
-              className={`text-xs sm:text-sm font-semibold truncate ${
+              className={`${density === "compact" ? "text-xs" : "text-xs sm:text-sm"} font-semibold truncate ${
                 isCurrent ? "text-[var(--accent-text)]" : "text-white"
               }`}
             >
@@ -216,12 +242,13 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#8c91a4] truncate mt-0.5">
+          <div className="flex items-center gap-1.5 text-[11px] text-[#8c91a4] truncate leading-tight">
             <span className="truncate">{track.artist || displayName}</span>
             {track.album && (
               <>
                 <span className="text-[#63697e]">•</span>
-                <span
+                <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     window.dispatchEvent(
@@ -239,7 +266,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
                   title={`Ir para o álbum ${track.album}`}
                 >
                   {track.album}
-                </span>
+                </button>
               </>
             )}
           </div>
@@ -253,7 +280,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
           onClick={toggleLike}
           title={isLiked ? "Remover dos Favoritos" : "Curtir música"}
           aria-label={isLiked ? "Remover dos Favoritos" : "Curtir música"}
-          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
             isLiked
               ? "text-rose-500 opacity-100 hover:bg-rose-500/10"
               : "text-[#71778c] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-rose-400 hover:bg-white/10"
@@ -273,7 +300,7 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
           }}
           title={queuedFeedback ? "Adicionada para tocar a seguir!" : "Tocar a seguir"}
           aria-label={`Tocar a seguir: ${track.title}`}
-          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
             queuedFeedback
               ? "text-emerald-400 bg-emerald-500/15 opacity-100"
               : "text-[#71778c] hover:text-[var(--accent-text)] hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -285,20 +312,123 @@ const ArtistTrackRow = React.memo(function ArtistTrackRow({
             <ListPlus className="w-3.5 h-3.5" />
           )}
         </button>
-        <span className="text-xs font-mono text-[#71778c] min-w-[38px] text-right">
-          {track.duration || "--:--"}
+
+        <span className="text-xs font-mono text-[#71778c] w-10 text-right tabular-nums">
+          {track.duration || ""}
         </span>
+
         <button
+          type="button"
           onClick={(e) => {
             e.stopPropagation();
             triggerTrackContextMenu(e, track);
           }}
           aria-label="Mais opções"
-          className="p-1.5 rounded-lg text-[#71778c] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-all cursor-pointer"
+          className="p-1.5 rounded-lg text-[#71778c] hover:text-white hover:bg-white/10 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-colors cursor-pointer"
         >
           <MoreVertical className="w-3.5 h-3.5" />
         </button>
       </div>
+    </div>
+  );
+});
+
+const VirtualizedArtistTrackList = React.memo(function VirtualizedArtistTrackList({
+  tracks,
+  displayName,
+  currentTrackId,
+  isPlaying,
+  loadingTrackId,
+  density,
+  scrollRef,
+  onPlayTrack,
+  onTogglePlayPause,
+}: {
+  tracks: Track[];
+  displayName: string;
+  currentTrackId: string | null;
+  isPlaying: boolean;
+  loadingTrackId: string | null;
+  density: UiDensity;
+  scrollRef?: React.RefObject<HTMLElement | null>;
+  onPlayTrack: (track: Track, index: number, customQueue?: Track[]) => void;
+  onTogglePlayPause?: () => void;
+}) {
+  const listContainerRef = useRef<HTMLDivElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+
+  const rowHeight =
+    density === "compact" ? 44 : density === "comfortable" ? 64 : 56;
+
+  useEffect(() => {
+    const updateMargin = () => {
+      if (listContainerRef.current && scrollRef?.current) {
+        const listRect = listContainerRef.current.getBoundingClientRect();
+        const scrollRect = scrollRef.current.getBoundingClientRect();
+        const offset = listRect.top - scrollRect.top + scrollRef.current.scrollTop;
+        setScrollMargin(Math.max(0, offset));
+      }
+    };
+    updateMargin();
+    window.addEventListener("resize", updateMargin);
+    return () => window.removeEventListener("resize", updateMargin);
+  }, [scrollRef, tracks.length, density]);
+
+  const virtualizer = useVirtualizer({
+    count: tracks.length,
+    getScrollElement: () => scrollRef?.current ?? listContainerRef.current,
+    estimateSize: () => rowHeight,
+    overscan: 8,
+    scrollMargin: scrollRef?.current ? scrollMargin : 0,
+  });
+
+  useEffect(() => {
+    virtualizer.measure();
+  }, [density, virtualizer]);
+
+  const virtualItems = virtualizer.getVirtualItems();
+  const effectiveMargin = scrollRef?.current ? virtualizer.options.scrollMargin : 0;
+
+  return (
+    <div
+      ref={listContainerRef}
+      style={{
+        height: `${virtualizer.getTotalSize()}px`,
+        width: "100%",
+        position: "relative",
+      }}
+      className="mt-1"
+    >
+      {virtualItems.map((virtualRow) => {
+        const track = tracks[virtualRow.index];
+        if (!track) return null;
+        return (
+          <div
+            key={`${track.id}-${virtualRow.index}`}
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              width: "100%",
+              height: `${virtualRow.size}px`,
+              transform: `translate3d(0, ${virtualRow.start - effectiveMargin}px, 0)`,
+            }}
+          >
+            <ArtistTrackRow
+              track={track}
+              idx={virtualRow.index}
+              displayedTracks={tracks}
+              displayName={displayName}
+              isCurrent={currentTrackId === track.id}
+              isPlaying={currentTrackId === track.id && isPlaying}
+              isLoadingThis={loadingTrackId === track.id}
+              density={density}
+              onPlayTrack={onPlayTrack}
+              onTogglePlayPause={onTogglePlayPause}
+            />
+          </div>
+        );
+      })}
     </div>
   );
 });
@@ -319,6 +449,7 @@ interface ArtistDetailViewProps {
   onPlayAlbumQuick?: (album: Album, e: React.MouseEvent) => void;
   pinnedAlbumIds?: string[];
   onTogglePinAlbum?: (albumId: string, e: React.MouseEvent) => void;
+  scrollRef?: React.RefObject<HTMLElement | null>;
   error?: string | null;
   onRetry?: () => void;
 }
@@ -331,7 +462,6 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   currentTrack,
   isPlaying,
   loadingTrackId,
-  onBack,
   onPlayArtistTracks,
   onPlayTrack,
   onTogglePlayPause,
@@ -339,9 +469,11 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   onPlayAlbumQuick,
   pinnedAlbumIds = [],
   onTogglePinAlbum,
+  scrollRef,
   error,
   onRetry,
 }: ArtistDetailViewProps) {
+  const density = useUiDensity();
   const [hasImageError, setHasImageError] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [isBioExpanded, setIsBioExpanded] = useState(false);
@@ -352,6 +484,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   const filterInputRef = useRef<HTMLInputElement>(null);
   const sortRef = useRef<HTMLDivElement>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const heroHeaderRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     return () => {
@@ -407,9 +540,11 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
         ) {
           return;
         }
-        e.preventDefault();
-        filterInputRef.current?.focus();
-        filterInputRef.current?.select();
+        if (filterInputRef.current) {
+          e.preventDefault();
+          filterInputRef.current.focus();
+          filterInputRef.current.select();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -456,11 +591,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
       (acc, t) => acc + parseDurationToSeconds(t.duration, t.duration_seconds),
       0
     );
-    if (totalSec <= 0) return null;
-    const hours = Math.floor(totalSec / 3600);
-    const mins = Math.floor((totalSec % 3600) / 60);
-    if (hours > 0) return `${hours}h ${mins}m`;
-    return `${mins} min`;
+    return formatCollectionDuration(totalSec);
   }, [tracks]);
 
   const isCurrentArtistPlaying = useMemo(() => {
@@ -521,15 +652,41 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
   );
 
   return (
-    <div className="space-y-6 animate-view-fade">
-      {/* Header Cinematográfico do Artista */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#151824] to-[#0e1017] p-6 sm:p-8 border border-[var(--accent-border)] shadow-2xl">
-        {/* Glow dinâmico de fundo */}
-        <div className="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-[var(--accent-glow)] opacity-20 blur-[100px] pointer-events-none" />
+    <div className="space-y-5 animate-view-fade">
+      <StickyCollectionHeader
+        heroRef={heroHeaderRef}
+        title={displayName}
+        subtitle={tracks.length > 0 ? formatTrackCount(tracks.length) : undefined}
+        artworkUrl={!hasImageError ? artworkUrl : null}
+        fallbackIcon="artist"
+        isPlayingCollection={isCurrentArtistPlaying && !searchFilter.trim()}
+        isPlayingAudio={isPlaying}
+        disabledPlay={tracks.length === 0 && displayedTracks.length === 0}
+        onPlayToggle={handlePlayAllClick}
+        onShuffle={handleShuffleClick}
+        searchValue={searchFilter}
+        onSearchChange={setSearchFilter}
+        searchPlaceholder="Filtrar artista..."
+      />
 
-        <div className="relative z-10 flex flex-col md:flex-row items-center md:items-start gap-6 sm:gap-8">
+      {/* Header Unificado do Artista (Mesma superfície e hierarquia de Playlist e Álbum) */}
+      <div
+        ref={heroHeaderRef}
+        className="!mt-0 relative overflow-hidden rounded-2xl bg-gradient-to-r from-[var(--accent-subtle)] via-[#161824]/92 to-[#0e1017]/92 p-6 sm:p-7 border border-white/[0.08] shadow-xl"
+      >
+        {/* Glow difuso via radial-gradient puro (sem blur CSS) */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 pointer-events-none opacity-30"
+          style={{
+            background:
+              "radial-gradient(circle at 12% 18%, var(--accent-glow) 0%, transparent 48%)",
+          }}
+        />
+
+        <div className="relative z-10 flex flex-col md:flex-row items-center md:items-start gap-6 sm:gap-7">
           {/* Avatar / Foto do Artista */}
-          <div className="w-40 h-40 sm:w-48 sm:h-48 md:w-52 md:h-52 rounded-2xl overflow-hidden bg-[#161824] border border-white/10 shrink-0 shadow-2xl relative">
+          <div className="w-40 h-40 sm:w-44 sm:h-44 rounded-2xl overflow-hidden bg-[#161824] border border-white/10 shrink-0 shadow-2xl relative">
             {artworkUrl && !hasImageError ? (
               <img
                 src={upgradeArtworkQuality(artworkUrl, undefined, "high")}
@@ -540,29 +697,18 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
               />
             ) : (
               <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-[#1a1d2c] to-[#0f1118] text-[#63697e]">
-                <Mic2 className="w-20 h-20" />
+                <Mic2 className="w-16 h-16" />
               </div>
             )}
           </div>
 
           {/* Metadados e Ações Principais */}
           <div className="flex-1 flex flex-col items-center md:items-start text-center md:text-left min-w-0 w-full">
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={onBack}
-                title="Voltar (Alt+←)"
-                aria-label="Voltar"
-                className="w-7 h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.08] text-[#8c91a4] hover:text-white flex items-center justify-center transition-all cursor-pointer active:scale-95"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-              </button>
-              <span className="text-[11px] font-bold uppercase tracking-widest text-white/50 inline-block">
-                ARTISTA
-              </span>
-            </div>
+            <span className="text-[11px] font-bold uppercase tracking-widest text-[var(--accent-text)] inline-block">
+              ARTISTA
+            </span>
 
-            <h1 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight mt-2 text-balance leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight mt-1.5 text-balance leading-tight">
               {displayName}
             </h1>
 
@@ -581,11 +727,11 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
               {tracks.length > 0 && (
                 <span>
                   {artistDetail?.monthly_listeners || artistDetail?.subscribers ? "• " : ""}
-                  {tracks.length} {tracks.length === 1 ? "música" : "músicas"}
+                  {formatTrackCount(tracks.length)}
                 </span>
               )}
               {totalDurationText && (
-                <span className="text-[#63697e]">• {totalDurationText}</span>
+                <span className="text-[#71778c]">• {totalDurationText}</span>
               )}
               {albums.length > 0 && (
                 <span>
@@ -617,9 +763,10 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
             )}
 
             {/* Barra de Ações Unificada: Primário + Ícones + Busca Ctrl+F e Ordenação */}
-            <div className="mt-5 pt-4 border-t border-white/10 w-full flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="mt-5 pt-4 border-t border-white/[0.08] w-full flex flex-col xl:flex-row xl:items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 flex-wrap justify-center md:justify-start">
                 <button
+                  type="button"
                   onClick={handlePlayAllClick}
                   disabled={isLoading || tracks.length === 0}
                   aria-label={
@@ -627,7 +774,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                       ? "Pausar reprodução do artista"
                       : "Reproduzir músicas do artista"
                   }
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-full bg-[var(--accent)] hover:opacity-90 active:scale-95 text-white font-bold text-xs uppercase tracking-wider transition-all shadow-lg shadow-[var(--accent-glow)]/30 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="flex items-center gap-2 px-5 h-10 rounded-full bg-[var(--accent)] hover:opacity-90 active:scale-95 text-white font-bold text-xs uppercase tracking-wider transition-[transform,opacity] shadow-lg shadow-[var(--accent-glow)]/30 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {isCurrentArtistPlaying && isPlaying && !searchFilter.trim() ? (
                     <>
@@ -643,11 +790,12 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleShuffleClick}
                   disabled={isLoading || tracks.length === 0}
                   title="Reproduzir músicas do artista em ordem aleatória"
                   aria-label="Reproduzir aleatoriamente"
-                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-white transition-all cursor-pointer disabled:opacity-50"
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-white transition-[background-color,transform] cursor-pointer disabled:opacity-50"
                 >
                   <Shuffle className="w-4 h-4" />
                 </button>
@@ -658,16 +806,17 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                   disabled={isLoading || tracks.length === 0}
                   title="Adicionar músicas deste artista a uma playlist"
                   aria-label="Adicionar músicas à playlist"
-                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[var(--accent-text)] hover:text-white transition-all cursor-pointer disabled:opacity-50"
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[var(--accent-text)] hover:text-white transition-[background-color,color,transform] cursor-pointer disabled:opacity-50"
                 >
                   <ListPlus className="w-4 h-4" />
                 </button>
 
                 <button
+                  type="button"
                   onClick={handleCopyLink}
                   title="Copiar link do artista no YouTube Music"
                   aria-label="Copiar link do artista"
-                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[#8c91a4] hover:text-white transition-all cursor-pointer"
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-white/10 active:scale-95 border border-white/10 text-[#8c91a4] hover:text-white transition-[background-color,color,transform] cursor-pointer"
                 >
                   {isCopied ? (
                     <Check className="w-4 h-4 text-emerald-400" />
@@ -680,25 +829,30 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
               {/* Busca Ctrl+F e Ordenação integradas na mesma linha */}
               {!isLoading && tracks.length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap justify-center md:justify-end">
-                  <div className="relative flex-1 sm:w-52">
+                  <div className="relative flex-1 sm:w-56">
                     <Search className="w-3.5 h-3.5 text-[#71778c] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       ref={filterInputRef}
                       type="text"
                       value={searchFilter}
                       onChange={(e) => setSearchFilter(e.target.value)}
-                      placeholder="Filtrar músicas... (Ctrl+F)"
+                      placeholder="Filtrar músicas..."
                       aria-label="Filtrar músicas do artista"
-                      className="w-full pl-8 pr-7 py-2 rounded-xl bg-black/25 border border-white/10 text-xs text-white placeholder-[#71778c] focus:outline-none focus:border-[var(--accent)] transition-colors"
+                      className="w-full pl-8 pr-14 py-2 rounded-xl bg-black/25 border border-white/10 text-xs text-white placeholder-[#71778c] focus:outline-none focus:border-[var(--accent)] transition-colors"
                     />
-                    {searchFilter && (
+                    {searchFilter ? (
                       <button
+                        type="button"
                         onClick={() => setSearchFilter("")}
                         aria-label="Limpar filtro"
                         className="absolute right-2 top-1/2 -translate-y-1/2 text-[#71778c] hover:text-white p-0.5 rounded cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
+                    ) : (
+                      <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-[10px] font-mono text-[#7f869e]">
+                        Ctrl+F
+                      </kbd>
                     )}
                   </div>
 
@@ -758,16 +912,16 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
         </div>
       </div>
 
-      {/* Lista de Músicas do Artista */}
-      <div className="bg-[#0e1017]/80 rounded-2xl border border-white/[0.06] overflow-hidden p-4 sm:p-6 shadow-md">
-        <div className="flex items-center justify-between pb-3 border-b border-white/[0.06] text-[11px] font-bold text-[#63697e] uppercase tracking-wider px-3 select-none">
+      {/* Lista de Músicas do Artista (Alinhada diretamente com Playlist e Álbum) */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between pb-2.5 border-b border-white/[0.06] text-[11px] font-bold text-[#63697e] uppercase tracking-wider px-3 select-none">
           <div className="flex items-center gap-4">
             <span className="w-6 text-center">#</span>
             <span>Músicas de {displayName}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 pr-8">
             <Clock className="w-3.5 h-3.5" />
-            <span className="w-12 text-right">Duração</span>
+            <span>Duração</span>
           </div>
         </div>
 
@@ -805,12 +959,25 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
               Nenhuma música encontrada para &ldquo;{searchFilter}&rdquo;
             </p>
             <button
+              type="button"
               onClick={() => setSearchFilter("")}
               className="mt-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-white transition-colors cursor-pointer"
             >
               Limpar filtro
             </button>
           </div>
+        ) : displayedTracks.length > VIRTUALIZE_THRESHOLD ? (
+          <VirtualizedArtistTrackList
+            tracks={displayedTracks}
+            displayName={displayName}
+            currentTrackId={currentTrack?.id ?? null}
+            isPlaying={isPlaying}
+            loadingTrackId={loadingTrackId}
+            density={density}
+            scrollRef={scrollRef}
+            onPlayTrack={onPlayTrack}
+            onTogglePlayPause={onTogglePlayPause}
+          />
         ) : (
           <div className="divide-y divide-white/[0.03] mt-1">
             {displayedTracks.map((track, idx) => (
@@ -823,6 +990,7 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
                 isCurrent={currentTrack?.id === track.id}
                 isPlaying={currentTrack?.id === track.id && isPlaying}
                 isLoadingThis={loadingTrackId === track.id}
+                density={density}
                 onPlayTrack={onPlayTrack}
                 onTogglePlayPause={onTogglePlayPause}
               />
@@ -855,4 +1023,3 @@ export const ArtistDetailView = React.memo(function ArtistDetailView({
     </div>
   );
 });
-

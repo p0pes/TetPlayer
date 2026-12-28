@@ -13,6 +13,7 @@ import {
   Check,
 } from "lucide-react";
 import { Track } from "../../types";
+import { useUiDensity } from "../../hooks/useUiDensity";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { triggerTrackContextMenu, triggerPlayNext } from "../../context/PlayerContext";
 import { useLikedTrack } from "../../services/likes";
@@ -54,6 +55,7 @@ export const TrackRow = React.memo(function TrackRow({
   onTogglePlayPause,
   onContextMenu,
 }: TrackRowProps) {
+  const uiDensity = useUiDensity();
   const { isLiked, toggleLike } = useLikedTrack(track);
   const { isDownloaded, isDownloading } = useTrackDownload(track);
   const { isOnline } = useNetworkStatus();
@@ -106,12 +108,40 @@ export const TrackRow = React.memo(function TrackRow({
     }
   }
 
+  const densityRowClass =
+    uiDensity === "compact"
+      ? "h-[42px] py-1 px-2.5 rounded-lg"
+      : uiDensity === "comfortable"
+      ? "p-3.5 rounded-2xl"
+      : "py-2 px-3 rounded-xl";
+
+  const densityThumbClass =
+    uiDensity === "compact"
+      ? "w-7 h-7 rounded-md"
+      : uiDensity === "comfortable"
+      ? "w-12 h-12 rounded-xl"
+      : "w-10 h-10 rounded-lg";
+
   return (
     <div
       data-track-index={index}
+      data-density={uiDensity}
+      role="button"
+      tabIndex={0}
       onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (isCurrent && onTogglePlayPause) {
+            onTogglePlayPause();
+          } else {
+            onPlay(track, index);
+          }
+        }
+      }}
       onContextMenu={handleContextMenu}
-      className={`relative flex items-center justify-between p-3 rounded-xl border transition-[background-color,border-color,opacity,transform] cursor-pointer group ${
+      className={`relative flex items-center justify-between ${densityRowClass} border transition-[background-color,border-color,opacity,transform] cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
         !isPlayable ? "opacity-40 hover:opacity-60" : ""
       } ${
         isDraggingThis
@@ -180,7 +210,7 @@ export const TrackRow = React.memo(function TrackRow({
         </div>
 
         {/* Artwork */}
-        <div className="w-11 h-11 rounded-lg bg-[#1a1d28] overflow-hidden shrink-0 flex items-center justify-center relative">
+        <div className={`${densityThumbClass} bg-[#1a1d28] overflow-hidden shrink-0 flex items-center justify-center relative`}>
           {track.artwork_url || track.id ? (
             <img
               src={upgradeArtworkQuality(track.artwork_url, track.id, "thumb")}
@@ -206,12 +236,19 @@ export const TrackRow = React.memo(function TrackRow({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              className={`text-sm font-semibold truncate flex-1 min-w-0 ${
+              className={`${
+                uiDensity === "compact" ? "text-xs" : "text-sm"
+              } font-semibold truncate flex-1 min-w-0 ${
                 isCurrent ? "text-[var(--accent-text)]" : "text-white"
               }`}
             >
               {track.title}
             </span>
+            {uiDensity === "compact" && track.artist && (
+              <span className="hidden md:inline text-[11px] text-[#7f869e] truncate max-w-[35%]">
+                {track.artist}
+              </span>
+            )}
             {savedInPlaylists && savedInPlaylists.length > 0 && (
               <span
                 title={`Já salva em: ${savedInPlaylists.join(", ")}`}
@@ -235,6 +272,7 @@ export const TrackRow = React.memo(function TrackRow({
               </span>
             ) : null}
           </div>
+          {uiDensity !== "compact" && (
           <p className="text-xs text-[#8c91a4] truncate">
             <span
               onClick={(e) => {
@@ -243,7 +281,7 @@ export const TrackRow = React.memo(function TrackRow({
                   e.preventDefault();
                   return;
                 }
-                if (track.artist) {
+                if (track.artist && track.artist !== "Artista") {
                   window.dispatchEvent(
                     new CustomEvent("tetplayer:search-artist", {
                       detail: { query: track.artist, artistId: track.artist_id },
@@ -251,8 +289,16 @@ export const TrackRow = React.memo(function TrackRow({
                   );
                 }
               }}
-              className="hover:text-white hover:underline cursor-pointer transition-colors"
-              title={`Ir para o artista ${track.artist}`}
+              className={
+                track.artist && track.artist !== "Artista"
+                  ? "hover:text-white hover:underline cursor-pointer transition-colors"
+                  : ""
+              }
+              title={
+                track.artist && track.artist !== "Artista"
+                  ? `Ir para o artista ${track.artist}`
+                  : undefined
+              }
             >
               {track.artist}
             </span>
@@ -285,18 +331,18 @@ export const TrackRow = React.memo(function TrackRow({
               </>
             )}
           </p>
+          )}
         </div>
       </div>
 
-      {/* Duração & Ações Rápidas de 1 Clique no Hover */}
+      {/* Duração (coluna de largura fixa para manter [Na biblioteca] sempre alinhado — CORRECOES #10) & Ações Rápidas */}
       <div className="flex items-center gap-1.5 shrink-0 pl-3">
-        {/* Botão de Curtir Música (1 Clique) */}
         <button
           type="button"
           onClick={toggleLike}
           title={isLiked ? "Remover dos favoritos (Descurtir)" : "Adicionar às Músicas Curtidas"}
           aria-label={isLiked ? "Descurtir música" : "Curtir música"}
-          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+          className={`p-1.5 rounded-lg transition-[color,background-color,opacity,transform] cursor-pointer ${
             isLiked
               ? "text-[var(--accent)] drop-shadow-[0_0_8px_var(--accent-glow)] opacity-100"
               : "text-[#71778c] hover:text-white hover:bg-[#202535] opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -305,13 +351,12 @@ export const TrackRow = React.memo(function TrackRow({
           <Heart className={`w-4 h-4 transition-transform ${isLiked ? "fill-current scale-105" : ""}`} />
         </button>
 
-        {/* Botão Tocar a Seguir na Fila (1 Clique) */}
         <button
           type="button"
           onClick={handlePlayNextClick}
           title={addedNextFeedback ? "Adicionada para tocar a seguir!" : "Tocar a seguir na fila"}
           aria-label="Tocar a seguir"
-          className={`p-1.5 rounded-lg transition-all cursor-pointer ${
+          className={`p-1.5 rounded-lg transition-[color,background-color,opacity] cursor-pointer ${
             addedNextFeedback
               ? "text-emerald-400 opacity-100"
               : "text-[#71778c] hover:text-white hover:bg-[#202535] opacity-0 group-hover:opacity-100 focus:opacity-100"
@@ -324,13 +369,10 @@ export const TrackRow = React.memo(function TrackRow({
           )}
         </button>
 
-        {track.duration && (
-          <span className="text-xs text-[#71778c] font-mono min-w-[36px] text-right">
-            {track.duration}
-          </span>
-        )}
+        <span className="text-xs text-[#71778c] font-mono w-10 text-right tabular-nums">
+          {track.duration || ""}
+        </span>
 
-        {/* Botão de Contexto / Mais Opções (Revelado no Hover) */}
         <button
           type="button"
           onClick={handleContextMenu}

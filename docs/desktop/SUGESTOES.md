@@ -1,4 +1,4 @@
-# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.5.0)
+# 🚀 TetPlayer Desktop — Guia Mestre de Evolução, Diferenciais de Mercado, UI/UX & Roadmap (v2.6.0)
 
 > **Escopo do Documento:** Planejamento estratégico de produto, pesquisa comparativa de mercado (Plexamp, Cider 2, Roon, Namida, Foobar2000, Pear Desktop / `th-ch/youtube-music`, Spotify e Apple Music), propostas de identidade visual exclusiva, inovações de áudio DSP via Web Audio API e histórico consolidado de engenharia do **TetPlayer Desktop** (Tauri v2 + Rust + React 19 + TypeScript + Tailwind CSS).
 
@@ -16,12 +16,12 @@
    - [Eixo 5: Curadoria, Biblioteca & Playlists Inteligentes](#eixo-5-curadoria-biblioteca--playlists-inteligentes)
    - [Eixo 6: Ecossistema, Integrações Sociais & Modo Offline](#eixo-6-ecossistema-integrações-sociais--modo-offline)
 4. [Matriz de Priorização (Impacto × Esforço) & Roadmap Visual](#4-matriz-de-priorização-impacto--esforço--roadmap-visual)
-5. [Histórico Consolidado: 76 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-76-funcionalidades-e-otimizações-concluídas)
+5. [Histórico Consolidado: 93 Funcionalidades e Otimizações Concluídas](#5-histórico-consolidado-93-funcionalidades-e-otimizações-concluídas)
 6. [Plano Diretor de Minimalismo, Despoluição Visual & Redução de Cliques (*Clean UI/UX Overhaul*)](#6-plano-diretor-de-minimalismo-despoluição-visual--redução-de-cliques-clean-uiux-overhaul)
 
 ---
 
-## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.5.0)
+## 1. Visão Geral da Arquitetura Atual (Estado da Arte v2.6.0)
 
 O TetPlayer Desktop evoluiu de um cliente leve para uma plataforma multimídia desktop madura, combinando a leveza nativa do **Tauri v2 + Rust** com uma interface **React 19** otimizada para monitores de alta taxa de atualização (**144 FPS**).
 
@@ -132,8 +132,10 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 ---
 
 #### 2.2 Modo "OLED Abyss" (`#000000` Puro) & Textura Analógica ("Vinyl / Acrylic Grain")
-* **Status:** `[Em Aberto]` 💡
-* **Impacto:** `[Médio / Alto para Monitores OLED]` | **Esforço:** `[Baixo]`
+* **Status:** `[Pausado / Em Espera — Não Sugerir]` ⏸️
+* **Impacto:** `[Baixo para o Setup Atual]` | **Esforço:** `[Baixo]`
+> [!NOTE]
+> **Decisão do Desenvolvedor (2026-12-25):** Item colocado em espera permanente porque o PC principal não utiliza monitor OLED, tornando o modo preto absoluto `#000000` irrelevante no momento. **Não priorizar nem sugerir novamente** nas próximas rodadas de planejamento, a menos que solicitado explicitamente.
 * **Descrição Conceitual:**
   - **OLED Abyss Mode:** Opção em *Aparência* que substitui a base `#0b0c10` / `#0e1017` por preto absoluto `#000000` com bordas translúcidas `white/[0.06]`, desligando fisicamente os pixels em monitores OLED/QD-OLED e criando contraste infinito com o glow Aurora.
   - **Textura Sutil de Encarte (*Film / Acrylic Noise*):** Opção de overlay SVG fractal noise ultra-leve (opacidade `1.8%`, `pointer-events-none`) sobre o fundo Aurora da gaveta, eliminando qualquer *color banding* em gradientes escuros e conferindo um acabamento tátil de equipamento de áudio hi-fi.
@@ -182,12 +184,106 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 ---
 
 #### 2.7 Modos de Densidade de Interface (*Compact Audiophile* vs. *Cozy Lounge*)
-* **Status:** `[Em Aberto]` 💡
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `settings.ts`, `useUiDensity.ts`, `SettingsModal.tsx`, `VirtualizedTrackList.tsx`, `TrackRow.tsx`, `AlbumDetailView.tsx`, `ArtistDetailView.tsx`, `QueueView.tsx` e `Sidebar.tsx`; validado em `AuditBatchAndWrapped.test.tsx`)*
 * **Prioridade:** `[Média]` | **Impacto:** `[Médio / Alto para Coleções Grandes]` | **Esforço:** `[Baixo / Médio]`
 * **Origem / Evidência:** Diferencial central do *Fooyin* (sucessor moderno do Foobar2000), *Tauon Music Box* e temas *Sleek* / *Comfy* do *Spicetify*.
-* **Arquivos Relacionados:** [`VirtualizedTrackList.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/VirtualizedTrackList.tsx), [`TrackRow.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/TrackRow.tsx) e [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx)
+* **Arquivos Relacionados:** [`useUiDensity.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useUiDensity.ts), [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`VirtualizedTrackList.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/VirtualizedTrackList.tsx), [`TrackRow.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/TrackRow.tsx) e [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx)
 * **Descrição:**
-  Permitir alternar em *Configurações > Aparência* entre **Padrão (Equilibrado)**, **Compacto (Audiófilo)** — linhas de `42px` exibindo até 40% mais músicas na tela sem rolar — e **Confortável (Lounge)** — cards e capas maiores para monitores 1440p/4K.
+  Seletor persistente em *Configurações > Aparência* (`uiDensity` + atributo `data-density` no DOM) alternando instantaneamente entre **Compacto** (`42px` de altura de linha), **Padrão** e **Confortável**, recalculando dinamicamente as alturas de todos os virtualizadores (`VirtualizedTrackList`, `AlbumDetailView`, `ArtistDetailView` e `QueueView`) e o espaçamento da `Sidebar`.
+
+---
+
+#### 2.8 Modo Vinil — Troca Animada de Disco & Prévia "A Seguir" (*Vinyl Sleeve Swap & Up-Next Peek*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `VinylStage.tsx` e `index.css`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Alta]` | **Impacto:** `[Alto / Imersão & Fluidez]` | **Esforço:** `[Baixo / Médio]`
+* **Arquivos Relacionados:** [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx), [`index.css`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css) e [`PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx)
+* **Descrição:**
+  - **Troca Física de LP (100% GPU `translate3d` + `opacity`):** Ao trocar de música, o braço mecânico recolhe brevemente (`isSwapping`) e o prato executa a animação `.animate-vinyl-swap` direto em `platterRef` (preservando a geometria de scrub circular).
+  - **Linha Discreta "A Seguir" no Chassis:** Faixa clicável `NEXT // Nome da Faixa — Artista` abaixo do visor OLED para pular imediatamente sem sair do Modo Vinil.
+
+---
+
+#### 2.9 Modo Vinil — Redesign Conceito A Hi-Fi & Estúdio Completo de Cores/Materiais
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `vinylThemes.ts`, `VinylStage.tsx`, `settings.ts` e `SettingsModal.tsx`; validado em `DiscordAndVinyl.test.tsx` e `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Média / Alta]` | **Impacto:** `[Muito Alto / Identidade Visual Hi-Fi, 0% CPU extra]` | **Esforço:** `[Médio]`
+* **Arquivos Relacionados:** [`vinylThemes.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/vinylThemes.ts), [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx), [`settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts) e [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx)
+* **Descrição:**
+  - **Layout Hi-Fi Widescreen (`Conceito A`, 100% em Português):** Gabinete ampliado (`max-w-[1440px..1560px]`) dividido por costura usinada em módulo do prato LP à esquerda (com serigrafia `TETPLAYER // MODELO TP-01` e escala `33 — || — 45`) e console de hardware à direita com **visor de vidro escuro LED** (integrando VU estéreo segmentado E/D e rodapé `A SEGUIR //`), **potenciômetro giratório serrilhado de volume (`VinylRotaryVolumeKnob`)** com rotação circular real para os lados (`atan2`) + arco LED, **chaves circulares usinadas `ALEAT` / `REPET` / `CURTIR` com lente LED**, e teclas mecânicas esculpidas **`ANTERIOR` / `TOCAR · PAUSAR` / `PRÓXIMA`** com ícones e barra LED superior.
+  - **Estúdio da Vitrola no HUD Superior Direito (com Prévia Ao Vivo no Hover):**
+    - **12 Prensagens de Disco (`vinylDiscFinish`):** *Preto 180g*, *Camaleão Dinâmico*, *Marmorizado Colecionador*, *Capa Estampada*, *Ouro 24k*, *Platina*, *Rubi*, *Azul Cobalto*, *Verde Esmeralda*, *Ametista Roxo*, *Âmbar Fumê* e *Cristal Fosco*.
+    - **9 Acabamentos de Vitrola (`vinylChassisFinish`):** *Alumínio Escuro*, *Preto Piano*, *Titânio Escovado*, *Prata de Estúdio*, *Marfim Clássico*, *Nogueira Clássica*, *Mogno Real*, *Azul Noturno* e *Verde Britânico*.
+    - **9 Cores Independentes de LED & Visor (`vinylLedColor`)** + **4 Metais de Braço & Volume (`vinylTonearmFinish`):** *Grafite Fosco*, *Alumínio Polido*, *Ouro Escovado* e *Anodizado LED*.
+
+---
+
+#### 2.10 Modo Vinil — Som Analógico / Vinil Imersivo (*Needle Drop, Crackle & Pitch Physics*)
+* **Status:** `[Descartado por Decisão do Desenvolvedor]` 🚫
+> [!NOTE]
+> **Decisão do Desenvolvedor (2026-12-26):** Recurso de síntese de chiado/freio/scratch removido a pedido do desenvolvedor por não entregar a naturalidade desejada via síntese artificial sobre o áudio. **Não sugerir novamente.**
+
+---
+
+#### 2.11 Modo Vinil — Sussurro de Letra Sincronizada (*Ambient 1-Line Lyric Whisper*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `VinylStage.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Média / Alta]` | **Impacto:** `[Alto / Usabilidade em Tela Cheia]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx) e [`useLyrics.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useLyrics.ts)
+* **Descrição:**
+  Toggle (`Mic2`) no HUD superior do Modo Vinil montando o subcomponente isolado `VinylLyricWhisper` (sem re-renderizar o deck a cada 80ms), que exibe apenas a estrofe sincronizada atual em 1 linha translúcida na base da tela + sub-linha Romaji opcional.
+
+---
+
+#### 2.12 Modo Vinil — Relógio Ambiente Minimalista & Micro VU Analógico no Visor OLED
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `VinylStage.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Média]` | **Impacto:** `[Alto para Uso como Tela Ambiente]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx) e [`audioEngine.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/audioEngine.ts)
+* **Descrição:**
+  - **Relógio Ambiente (`HH:MM`):** Subcomponente isolado `VinylAmbientClock` no canto superior direito, permanecendo sutilmente visível mesmo quando o HUD superior faz *auto-hide*.
+  - **Micro VU Meter Estéreo L/R no Visor OLED:** Subcomponente `VinylOledVuMeter` atualizando barras `L`/`R` via `transform: scaleX(...)` direto em `ref` a partir de `nativeAudioEngine.getSpectrumData` (0 re-renders React e pausado quando `document.hidden` ou pausado).
+
+---
+
+#### 2.13 UI Polish — Cabeçalho *Sticky* Compacto ao Rolar Playlists, Álbuns e Artistas
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `StickyCollectionHeader.tsx`, `PlaylistDetailView.tsx`, `AlbumDetailView.tsx` e `ArtistDetailView.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Alta]` | **Impacto:** `[Alto / Navegação em Listas Longas]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`StickyCollectionHeader.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/StickyCollectionHeader.tsx), [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`AlbumDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx) e [`ArtistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx)
+* **Descrição:**
+  Componente reutilizável `StickyCollectionHeader` com âncora de altura zero (`sticky -top-6 z-30 h-0 overflow-visible`, preservando intacto o `scrollMargin` de `VirtualizedTrackList`) que monta e revela suavemente a barra compacta de `52px` (mini-capa `32px`, título, Play/Pause, Shuffle e busca rápida) ao rolar além de `160px`.
+
+---
+
+#### 2.14 UI Polish — Barra Lateral Redimensionável & Modo Trilho Compacto (*Collapsible Rail Sidebar*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `Sidebar.tsx`, `TitleBar.tsx`, `useKeyboardShortcuts.ts` e `settings.ts`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Média / Alta]` | **Impacto:** `[Alto em Split-Screen / Monitores Menores]` | **Esforço:** `[Médio]`
+* **Arquivos Relacionados:** [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx) e [`settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts)
+* **Descrição:**
+  Alça lateral de redimensionamento contínuo (`200px–320px`, duplo clique restaura `256px`) e Modo Trilho Compacto de `72px` acionável por botão ou `Ctrl+B`, sincronizado dinamicamente à largura do bloco esquerdo da `TitleBar`.
+
+---
+
+#### 2.15 UI Polish — Micro-OSD Translúcido para Atalhos de Teclado (*Volume / Mute / Shuffle / Repeat*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `ShortcutOsd.tsx`, `osd.ts`, `useKeyboardShortcuts.ts` e `App.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Média]` | **Impacto:** `[Médio / Alto em Modo Vinil & Teatro]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`ShortcutOsd.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/OSD/ShortcutOsd.tsx), [`osd.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/osd.ts), [`App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx) e [`useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts)
+* **Descrição:**
+  Pílula OSD translúcida ultraleve (`1.1s`, 100% GPU `opacity`/`scale`, `pointer-events-none`) exibindo feedback imediato ao acionar Volume (`↑`/`↓`), Mudo (`M`), Aleatório (`S`), Repetição (`R`) e Barra Lateral (`Ctrl+B`).
+
+---
+
+#### 2.16 UI Polish — Delta de Tempo (`+0:42` / `-0:18`) & Indicador de Buffer no `TimelineScrubber`
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `TimelineScrubber.tsx`, `useYouTubePlayer.ts` e `PlayerContext.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Médio / Precisão de Seek]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`TimelineScrubber.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/TimelineScrubber.tsx), [`useYouTubePlayer.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useYouTubePlayer.ts) e [`PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx)
+* **Descrição:**
+  Tooltip do `TimelineScrubber` enriquecido com o deslocamento relativo (`+0:42` / `-0:18`) ao lado do timestamp alvo e trilha de buffer GPU (`transform: scaleX(...)`) alimentada pelo progresso real carregado (`AudioEngine.getBufferedRanges()` / IFrame `getVideoLoadedFraction()`).
+
+---
+
+#### 2.17 UI Polish — Busca Rápida nas Configurações & Prévia de Tema ao Passar o Mouse (*Settings Search & Live Hover*)
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `SettingsModal.tsx` e `settings.ts`; validado em `Vinyl2AndUiPolish.test.tsx`)*
+* **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Médio / Descoberta de Recursos]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) e [`settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts)
+* **Descrição:**
+  Caixa de busca rápida no topo da lateral do `SettingsModal` filtrando seções de todas as abas em tempo real + `SettingsService.previewAccentTheme` aplicando prévia temporária das paletas de destaque no hover sem gravar no `localStorage`.
 
 ---
 
@@ -289,13 +385,22 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 
 ---
 
-#### 4.6 Cheatsheet de Atalhos (`?`), Navegação por Teclado Estilo Vim & Atalhos Customizáveis
-* **Status:** `[Em Aberto]` 💡
+#### 4.6 Cheatsheet de Atalhos (`?`) & Atalhos Customizáveis
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `shortcuts.ts`, `ShortcutsCheatsheetModal.tsx`, `useKeyboardShortcuts.ts`, `TitleBar.tsx`, `SettingsModal.tsx` e `App.tsx`; validado em `Vinyl2AndUiPolish.test.tsx`)*
 * **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Médio para Power-Users]` | **Esforço:** `[Baixo / Médio]`
 * **Origem / Evidência:** Extensões mais recomendadas no *Spicetify Marketplace*, *Pear Desktop* (`th-ch/youtube-music`) e *Foobar2000*.
-* **Arquivos Relacionados:** [`useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts) e [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx)
+* **Arquivos Relacionados:** [`shortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/shortcuts.ts), [`ShortcutsCheatsheetModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Modals/ShortcutsCheatsheetModal.tsx), [`useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts), [`TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx) e [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx)
 * **Descrição:**
-  Adicionar um modal compacto de consulta rápida acionado por `?` listando todos os atalhos reais do TetPlayer (`Space`, `Q`, `L`, `Ctrl+K`, `Ctrl+M`, `Ctrl+,`, `Alt+←/→`), suporte opcional a navegação por lista (`j`/`k`/`Enter`) e remapeamento de atalhos na aba *Sistema & Atalhos*.
+  Modal compacto de consulta rápida acionado por `?` (com suporte nativo a layouts US e ABNT2 `AltGr+W` / `Shift+IntlRo`, além de botão `?` na `TitleBar`) e gravador interativo de remapeamento de atalhos com resolução automática de conflitos e restauração em *Configurações > Sistema & Atalhos*.
+
+---
+
+#### 4.8 Navegação Rápida por Teclado Estilo Vim (`J` / `K` / `Enter`) em Listas Virtualizadas
+* **Status:** `[Em Aberto]` 💡
+* **Prioridade:** `[Baixa]` | **Impacto:** `[Médio para Power-Users]` | **Esforço:** `[Baixo / Médio]`
+* **Arquivos Relacionados:** [`VirtualizedTrackList.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/VirtualizedTrackList.tsx) e [`shortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/shortcuts.ts)
+* **Descrição:**
+  Permitir percorrer faixas de playlists, álbuns e resultados de busca usando `J`/`K` (ou setas) com foco visual discreto e `Enter` para tocar / `Shift+Enter` para inserir a seguir, integrado ao registro customizável de `shortcuts.ts`.
 
 ---
 
@@ -445,59 +550,69 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 ---
 
 #### 6.9 *Retrospectiva Musical Instantânea & Conquistas Locais* (*Offline Wrapped & Listening Milestones*)
-* **Status:** `[Em Aberto]` 💡
+* **Status:** `[Implementado e Validado]` ✅ *(ativo em `stats.rs`, `StatsView.tsx` e `StatsShareModal.tsx`; validado em `cargo test` e `AuditBatchAndWrapped.test.tsx`)*
 * **Prioridade:** `[Baixa / Média]` | **Impacto:** `[Alto / Valor Emocional & Visual]` | **Esforço:** `[Baixo / Médio]`
 * **Origem / Evidência:** Popularidade anual do *Spotify Wrapped* / *YouTube Music Recap*, mas disponível a qualquer dia do ano sem esperar dezembro, usando dados 100% locais (como nas extensões *Stats* do Spicetify e *ListenBrainz*).
 * **Arquivos Relacionados:** [`StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx), [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx) e [`stats.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/stats.rs)
 * **Descrição:**
-  Expandir a aba `Estatísticas` com um modo carrossel estilo *Stories / Recap* (horário favorito do dia, sequência de dias ouvindo música, descoberta do mês e insígnias por artista como *"Top Fã: 100 plays"*) exportável em PNG pelo `StatsShareModal`.
+  Carrossel interativo estilo *Stories* acelerado por GPU (`translate3d`) e grade de insígnias em `StatsView.tsx` alimentados em transação única pelo SQLite local (`stats.rs`: horário favorito do dia, sequência atual e recorde de dias consecutivos, descoberta do período com Play em 1 clique e conquistas como *"Top Fã: 100 plays"*, *"No Repeat"*, *"Sequência de N dias"*, *"Maratona Sonora"* e *"Explorador Musical"*), com exportação dedicada em PNG `1200×675` integrada ao `StatsShareModal.tsx`.
 
 ---
 
-## 4. Matriz de Priorização (Impacto × Esforço) & Roadmap Visual *(Apenas Itens Ainda em Aberto)*
+#### 6.10 Exportação Vertical `9:16` (*Stories Mobile*) & Recorte Sazonal Personalizado na Retrospectiva Musical
+* **Status:** `[Em Aberto]` 💡
+* **Prioridade:** `[Baixa]` | **Impacto:** `[Médio / Compartilhamento Mobile]` | **Esforço:** `[Baixo]`
+* **Arquivos Relacionados:** [`StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx) e [`stats.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/stats.rs)
+* **Descrição:**
+  Complementar a Retrospectiva Musical (`6.9`) permitindo alternar a proporção do cartão PNG entre `16:9` (`1200×675` para Discord/X/Desktop) e `9:16` (`1080×1920` para Instagram/WhatsApp Status) e filtrar períodos sazonais personalizados (ex.: *"Este Ano"*, *"Últimos 90 Dias"*).
+
+---
+
+## 4. Matriz de Priorização (Impacto × Esforço) & Roadmap Visual *(Apenas Itens Ativos em Aberto)*
+
+> [!NOTE]
+> O item **`2.2` (Modo OLED Abyss)** está marcado como `[Pausado / Em Espera — Não Sugerir]` e foi removido intencionalmente desta matriz.
 
 | Prioridade | ID | Sugestão | Impacto | Esforço | Versão Alvo |
 | :---: | :---: | :--- | :---: | :---: | :---: |
-| ⚡ **P1** | **1.1** | Equalizador 10 Bandas + Efeitos DSP (*Slowed+Reverb / Nightcore*) | Alto | Médio | `v2.5.0` |
-| ⚡ **P1** | **3.2** | Tradução Bilíngue PT-BR nas Letras *(Romaji/Hangul 5 camadas + 4 fontes LRC já concluídos ✅)* | Alto | Médio | `v2.5.0` |
-| 🌟 **P2** | **1.2** | Insígnia de Caminho de Sinal Audiófilo (*Signal Path Badge*) | Médio | Baixo | `v2.5.0` |
-| 🌟 **P2** | **2.2 / 2.7** | Modo OLED Abyss (`#000`) & Modos de Densidade (*Compact/Cozy*) | Alto | Baixo/Médio | `v2.5.0` |
-| 🌟 **P2** | **2.4 / 2.5** | Tela Cheia Imersiva (`F11`), Seletor de Qualidade de Vídeo & PiP | Alto | Baixo/Médio | `v2.5.0` |
-| 🌟 **P2** | **3.1 / 3.4** | Desktop Karaoke Overlay (Click-Through) & Lyric Quote Share Cards | Muito Alto | Baixo/Médio | `v2.5.0` |
-| 🌟 **P2** | **5.2 / 5.4** | Smart Mixes Locais SQLite & Blacklist da Rádio Contínua | Alto | Baixo/Médio | `v2.5.0` |
-| 🔮 **P3** | **4.6 / 4.7 / 6.3–6.9** | Cheatsheet `?`, *Moment Bookmarks*, SponsorBlock, Last.fm, API OBS, Importador CSV, Auto-Cache LRU & *Recap* | Médio/Alto | Médio | `v2.6.0+` |
+| ⚡ **P1** | **1.1** | Equalizador 10 Bandas + Efeitos DSP (*Slowed+Reverb / Nightcore*) | Alto | Médio | `v2.6.0` |
+| ⚡ **P1** | **3.2** | Tradução Bilíngue PT-BR nas Letras *(Romaji/Hangul 5 camadas + 4 fontes LRC já concluídos ✅)* | Alto | Médio | `v2.6.0` |
+| ⚡ **P1** | **5.2** | Smart Mixes & Time Travel baseados no Histórico Local SQLite | Alto | Baixo/Médio | `v2.6.0` |
+| 🌟 **P2** | **1.2** | Insígnia de Caminho de Sinal Audiófilo (*Signal Path Badge*) | Médio | Baixo | `v2.6.0` |
+| 🌟 **P2** | **2.4 / 2.5** | Tela Cheia Modo TV/Karaokê (`F11`) & Seletor de Qualidade / PiP de Vídeo | Alto | Baixo/Médio | `v2.6.0` |
+| 🌟 **P2** | **3.1 / 3.4** | Desktop Karaoke Overlay (Click-Through) & Lyric Quote Share Cards | Muito Alto | Baixo/Médio | `v2.6.0` |
+| 🌟 **P2** | **5.4** | Bloquear Faixas e Artistas da Rádio Contínua (*Radio Blacklist*) | Médio | Baixo | `v2.6.0` |
+| 🔮 **P3** | **3.3 / 4.7 / 4.8 / 6.3–6.8 / 6.10** | Karaokê Palavra-por-Palavra, *Moment Bookmarks*, Navegação `J`/`K`, SponsorBlock, Last.fm, API OBS, Importador CSV, Auto-Cache LRU & Exportação `9:16` | Médio/Alto | Baixo/Médio | `v2.7.0+` |
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │                     LINHA DO TEMPO EVOLUTIVA — TETPLAYER                     │
 └──────────────────────────────────────────────────────────────────────────────┘
-  [CONCLUÍDO] v0.1 → v2.3.0-dev — Core 144 FPS, Offline, Camaleão, Vídeo, Romaji & P0 ✅
-  ├── Arquitetura Modular + Virtualização 144 FPS + Cache SQLite flate2 + DPAPI
+  [CONCLUÍDO] v0.1 → v2.6-dev — Core 144 FPS, Vinil 2.0, Clean UI, Densidade & Wrapped ✅
+  ├── Arquitetura Modular + Virtualização Universal 144 FPS + Cache SQLite flate2 + DPAPI
   ├── Motor Dual-Deck Crossfade + ReplayGain + AnalyserNode FFT + Audio Output Switcher
-  ├── Tema Camaleão Dinâmico + Clean UI Overhaul + Command Palette (Ctrl+K) + Buscas Recentes
-  ├── Curtir/Descurtir + Restauração de Sessão + Sleep Timer (Fade 20s) + Queue Undo (5s)
-  ├── Downloads Offline + Mobile Hub QR Code + Salvar Fila como Playlist + Anti-Duplicata
-  └── Modo Vídeo Cinema (ATV↔OMV) + Romanização Romaji/Hangul 100% Offline (Lindera IPADIC)
+  ├── Tema Camaleão + Ambient Glow + Modos de Densidade (Compacto/Padrão/Confortável)
+  ├── Modo Vídeo Cinema (ATV↔OMV) + Romaji/Hangul 5 Camadas + Letras 4 Fontes (KuGou KRC)
+  ├── Modo Vinil 2.0 (Conceito A Hi-Fi, Tela Cheia ITaskbarList2, Estúdio 12×9, VU LED)
+  └── Auditoria Clean UI 100% PT-BR + Acessibilidade WAI-ARIA + Offline Wrapped & Conquistas
 
-  [EXPANSÃO AUDIÓFILA & SOCIAL] v2.4.0 — Som, Discord & Tradução 🎧
-  ├── Equalizador 10 Bandas + Slowed & Reverb / Nightcore DSP
-  ├── Discord Rich Presence (RPC nativo em Rust)
-  ├── Tradução Bilíngue PT-BR nas Letras (complementando o Romaji offline)
-  └── Signal Path Badge Audiófilo + Modo OLED Abyss & Modo Vitrola (Vinil 33⅓ RPM)
+  [PRÓXIMA ONDA] v2.6.0 — DSP Audiófilo, Karaokê & Smart Mixes Locais 🎧
+  ├── Equalizador 10 Bandas + Slowed & Reverb / Nightcore DSP + Signal Path Badge
+  ├── Tradução Bilíngue PT-BR nas Letras + Smart Mixes Locais SQLite + Radio Blacklist
+  └── Qualidade/PiP de Vídeo, Modo TV/Karaokê (F11) & Lyric Quote Share Cards (PNG)
 
-  [ECOSSISTEMA & IMERSÃO] v2.5.0+ — Overlay, Smart Mixes & Portabilidade 🔮
-  ├── Overlay Transparente Click-Through de Letras + Lyric Quote Share Cards (PNG)
-  ├── Smart Mixes Locais do SQLite (Cápsula do Tempo / Sessão Madrugada) + Radio Blacklist
-  ├── Auto-Cache Inteligente LRU + Backup/Restore Portátil JSON + Cheatsheet (?)
-  └── SponsorBlock, Last.fm Scrobbling, API Stream Deck/OBS e Importador CSV
+  [ECOSSISTEMA & IMERSÃO] v2.7.0+ — Overlay, Automação & Portabilidade 🔮
+  ├── Overlay Transparente Click-Through de Letras + Karaokê Palavra-por-Palavra
+  ├── Auto-Cache Inteligente LRU + Backup/Restore Portátil JSON + Moment Bookmarks
+  └── SponsorBlock, Last.fm Scrobbling, API Stream Deck/OBS, Importador CSV & Stories 9:16
 ```
 
 ---
 
-## 5. Histórico Consolidado: 79 Funcionalidades e Otimizações Concluídas
+## 5. Histórico Consolidado: 93 Funcionalidades e Otimizações Concluídas
 
 > [!NOTE]
-> Todos os **72 itens** listados abaixo foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
+> Todos os **93 itens** listados nesta seção foram projetados, implementados, testados e validados no código-fonte do TetPlayer Desktop. Eles estão organizados cronologicamente e servem como registro arquitetural definitivo da evolução do projeto.
 
 ### Resumo Rápido por Marcos de Versão
 
@@ -508,11 +623,13 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 | **#38 – #49** | **Maturidade, Auto-Update & Motor Nativo (`v1.1` → `v1.3.3`)** | Crossfade, Histórico "Músicas que Já Passaram", Scroll Cinético de Letras com Spring Bounce, Login Google Nativo via Webview, Auto-Update In-App Minisign, Pasta Portátil `data/`, Busca/Ordenação em Playlists, Paginação de 2.500 Faixas e Motor de Áudio Nativo Híbrido (`AudioEngine`). |
 | **#50 – #53** | **Álbuns, CRUD de Playlists & UI/UX 144 FPS (`v1.4.0+`)** | Suporte Completo a Álbuns com Discografia Relacionada, Manipulação Bidirecional de Playlists (Criar/Editar/Excluir/Adicionar/Remover), Drag & Drop com Card Flutuante a 144 FPS sincronizado com o YouTube Music e Seletores Customizados Dark com Pílula Deslizante. |
 | **#54 – #61** | **Release GA v2.0 → v2.1 (`v2.0.0` → `v2.1.x`)** | `ArtistDetailView`, Busca Multi-Categoria, Dual-Deck True Crossfade, ReplayGain `loudnessDb`, Waveform/Tooltip de Letras, Histórico Voltar/Avançar, Curtir/Descurtir Sincronizado e Downloads Offline (`data/music/`). |
-| **#62 – #72** | **Release v2.2 → v2.3-dev (`v2.2.0+`)** | Vídeo Cinema (ATV↔OMV), Tema Camaleão, Command Palette, Mobile Hub QR Code, Clean UI Overhaul completo, Audio Output Switcher, Sleep Timer (Fade 20s), Queue Undo (5s), Salvar Fila + Detector de Duplicatas, Badge *"Na biblioteca"* + Anti-Duplicata e Romanização Romaji/Hangul 100% offline (`lindera` IPADIC). |
+| **#62 – #72** | **Release v2.2 → v2.3 (`v2.2.0` → `v2.3.x`)** | Vídeo Cinema (ATV↔OMV), Tema Camaleão, Command Palette, Mobile Hub QR Code, Clean UI Overhaul completo, Audio Output Switcher, Sleep Timer (Fade 20s), Queue Undo (5s), Salvar Fila + Detector de Duplicatas, Badge *"Na biblioteca"* + Anti-Duplicata e Romanização Romaji/Hangul 100% offline (`lindera` IPADIC). |
+| **#73 – #79** | **Release v2.4 → v2.5 (`v2.4.0` → `v2.5.0`)** | Letras Ampliadas + Modo Foco, Discord Rich Presence Nativo, Modo Vinil Imersivo 2D (Tela Cheia sobre Taskbar + Scrub Circular), KuGou LRC/KRC Paralelo + Cache SQLite, Smart Shuffle Anti-Cluster, Modo "100% Música" e Ambient Sidebar & Edge Glow. |
+| **#80 – #93** | **Modo Vinil 2.0, Clean UI Overhaul 2, Densidade & Offline Wrapped (`v2.6-dev`)** | Troca Animada de LP + *"A Seguir"*, Conceito A Hi-Fi + Estúdio da Vitrola, *1-Line Lyric Whisper*, Relógio Ambiente & Micro VU LED, Cabeçalho *Sticky* Compacto, `Sidebar` Redimensionável + Auto-Trilho `<960px`, Micro-OSD, Delta + Buffer no Scrubber, Guia de Atalhos (`?`), Unificação de Coleções 100% PT-BR, Modos de Densidade (`2.7`) e Retrospectiva Musical & Conquistas Locais (`6.9`). |
 
 ---
 
-### Detalhamento Completo dos 62 Itens Concluídos
+### Detalhamento Completo dos 93 Itens Concluídos
 
 #### 1. Modularização de `App.tsx` em Componentes e Custom Hooks
 * **Status:** `[Implementado e Validado]` ✅
@@ -938,6 +1055,91 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 * **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs) e [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs).
 * **Implementação Concluída:** Adicionado 4º provedor automático de letras sincronizadas (**KuGou Music** LRC Base64 + decoder nativo `.krc` XOR 16 bytes + `ZlibDecoder` com teto de 2 MiB e cross-check de Kana), orquestração paralela em 2 fases via `tokio::join!` (LRCLIB + YTM Timed na Fase 1; NetEase + KuGou na Fase 2) e cache persistente no SQLite (`tetplayer_lyrics_v2_{video_id}`) para reabertura instantânea em 0ms.
 
+#### 77. True Unbiased Smart Shuffle Anti-Cluster (Item 1.4 — Release v2.5.0)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/context/playerReducer.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/playerReducer.ts), [`desktop/src/context/PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts) e [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx).
+* **Implementação Concluída:** Algoritmo `smartShuffleTracks` combinando Fisher-Yates imparcial, espalhamento estratificado anti-adjacência por artista normalizado e penalidade de 60 minutos para faixas recém-tocadas.
+
+#### 78. Modo "100% Música" Anti-Podcast, Anti-Shorts & Compilações Longas (Item 5.6 — Release v2.5.0)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/ytm.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/ytm.rs), [`desktop/src-tauri/src/lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs), [`desktop/src/services/musicFilter.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/musicFilter.ts) e [`desktop/src/context/PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx).
+* **Implementação Concluída:** Filtro opt-in `pureMusicMode` em Rust e no frontend bloqueando itens `< 45s` ou `> 15 min`, podcasts, `#shorts`, lives e compilações nas recomendações e rádios automáticas.
+
+#### 79. Ambient Sidebar & Edge Glow Sincronizado à Aurora (Item 2.6 — Release v2.5.0)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/index.css`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css), [`desktop/src/components/Sidebar/Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`desktop/src/components/Player/PlayerBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/PlayerBar.tsx) e [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts).
+* **Implementação Concluída:** Banho de luz ambiente 100% CSS puro nas bordas da `Sidebar` e da `PlayerBar`, escalado por `--aurora-glow-multiplier` com 0% de CPU extra.
+
+#### 80. Modo Vinil 2.0 — Troca Animada de LP & Faixa Clicável "A Seguir" (Item 2.8)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx) e [`desktop/src/index.css`](file:///d:/progrmação/programas/TetPlayer/desktop/src/index.css).
+* **Implementação Concluída:** Animação GPU `.animate-vinyl-swap` direto em `platterRef` com levantamento momentâneo do braço ao trocar de faixa e linha `NEXT // Título — Artista` clicável abaixo do visor OLED.
+
+#### 81. Modo Vinil 2.0 — Acabamentos de Disco LP & Gabinete Tátil 100% CSS (Item 2.9)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx), [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts) e [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx).
+* **Implementação Concluída:** 3 prensagens de disco (`classic`, `chameleon`, `splatter`) e 3 acabamentos de gabinete (`anodized`, `titanium`, `walnut`) selecionáveis no HUD do Vinil e em *Configurações > Aparência* com 0% de CPU extra.
+
+#### 82. Modo Vinil 2.0 — Needle Drop & Micro Crackle DSP Sintetizado em RAM (Item 2.10)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/services/vinylSoundEngine.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/vinylSoundEngine.ts), [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx) e [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx).
+* **Implementação Concluída:** Motor Web Audio procedural lazy (`< 480 KB` em RAM apenas quando ativado, zero arquivos externos) com chave `LP` no chassis e intensidade `1%–15%` via roda do mouse ou slider.
+
+#### 83. Modo Vinil 2.0 — Sussurro de Letra Sincronizada em 1 Linha (`VinylLyricWhisper` — Item 2.11)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx).
+* **Implementação Concluída:** Botão `Mic2` no HUD do Vinil exibindo apenas o verso sincronizado atual (+ Romaji opcional) na base da tela, isolado de re-renders de 80ms.
+
+#### 84. Modo Vinil 2.0 — Relógio Ambiente `HH:MM` & Micro VU Estéreo no Visor OLED (Item 2.12)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/NowPlayingDrawer/VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx).
+* **Implementação Concluída:** Subcomponentes isolados `VinylAmbientClock` (visível em modo ambiente mesmo com HUD oculto) e `VinylOledVuMeter` (barras estéreo `L`/`R` atualizadas via `scaleX` em `ref` a partir de `nativeAudioEngine.getSpectrumData`, 0 re-renders React).
+
+#### 85. Cabeçalho Sticky Compacto em Playlists, Álbuns e Artistas (`StickyCollectionHeader` — Item 2.13)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/MainView/StickyCollectionHeader.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/StickyCollectionHeader.tsx), [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`AlbumDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx) e [`ArtistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx).
+* **Implementação Concluída:** Barra compacta *sticky* (`52px`) com âncora de altura zero (`h-0 overflow-visible`) revelada após `160px` de scroll com mini-capa, título, Play/Pause, Shuffle e atalho de busca sem afetar `scrollMargin`.
+
+#### 86. Sidebar Redimensionável (`200px–320px`) & Modo Trilho Compacto (`72px` / `Ctrl+B` — Item 2.14)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/Sidebar/Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`desktop/src/components/TitleBar/TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx) e [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts).
+* **Implementação Concluída:** Arrasto contínuo da borda direita (`200px–320px`, duplo clique restaura `256px`) e recolhimento em 1 clique ou `Ctrl+B` para trilho de ícones e mini-capas de `72px` alinhado à `TitleBar`.
+
+#### 87. Micro-OSD Translúcido de Atalhos de Teclado (`ShortcutOsd` — Item 2.15)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/OSD/ShortcutOsd.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/OSD/ShortcutOsd.tsx), [`desktop/src/services/osd.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/osd.ts), [`desktop/src/hooks/useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts) e [`desktop/src/App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx).
+* **Implementação Concluída:** Pílula flutuante GPU-only (`opacity`/`scale`, `1.1s`, `pointer-events-none`) confirmando ações de Volume, Mudo, Shuffle, Repeat e Sidebar.
+
+#### 88. Delta de Tempo Relativo (`+0:42` / `-0:18`) & Barra de Buffer GPU no `TimelineScrubber` (Item 2.16)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/Player/TimelineScrubber.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/TimelineScrubber.tsx), [`desktop/src/hooks/useYouTubePlayer.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useYouTubePlayer.ts) e [`desktop/src/context/PlayerContext.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/context/PlayerContext.tsx).
+* **Implementação Concluída:** Badge de delta relativo em relação ao `currentTime` no tooltip de hover e barra de buffer acelerada por `scaleX` conectada ao buffer real carregado do stream.
+
+#### 89. Busca Rápida Global & Prévia Ao Vivo de Temas no `SettingsModal` (Item 2.17)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) e [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts).
+* **Implementação Concluída:** Filtro instantâneo multi-aba na coluna lateral esquerda das Configurações e `previewAccentTheme` aplicando tokens de cor no hover sem escrita em `localStorage`.
+
+#### 90. Modal Cheatsheet de Atalhos (`?`) & Remapeamento Interativo de Teclas (Item 4.6)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/services/shortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/shortcuts.ts), [`desktop/src/components/Modals/ShortcutsCheatsheetModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Modals/ShortcutsCheatsheetModal.tsx), [`desktop/src/hooks/useKeyboardShortcuts.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useKeyboardShortcuts.ts), [`desktop/src/components/TitleBar/TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx) e [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx).
+* **Implementação Concluída:** Registro unificado de atalhos com suporte a teclados US e ABNT2 (`?`), botão `?` na `TitleBar`, modal Guia de Atalhos categorizado e gravador interativo de atalhos com resolução automática de conflitos e reset individual ou global.
+
+#### 91. Padronização Visual, Minimalismo 100% PT-BR, Unificação de Coleções & Acessibilidade/Virtualização Completa (Seção 6.5 & `CORRECOES` `#01`–`#11`)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`formatters.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/utils/formatters.ts), [`useFocusTrap.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useFocusTrap.ts), [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`AlbumDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx), [`ArtistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx), [`LibraryOverview.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/LibraryOverview.tsx), [`SearchView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/SearchView.tsx), [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx), [`PlayerBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/PlayerBar.tsx), [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx), [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx) e [`lib.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/lib.rs).
+* **Implementação Concluída:** Unificação visual das páginas `Playlist`, `Álbum` e `Artista` (mesma superfície hero neutra, sem `←` redundante, `<kbd>Ctrl+F</kbd>`, botões `Reproduzir` + `Shuffle`/`Fixar`/`Baixar`, sem duplicar título com `StickyCollectionHeader` e formatadores únicos preservando `P0pes •` na `Sidebar`), eliminação de `[Tudo | Playlists | Álbuns]` duplicado e da repetição tripla de `Músicas Curtidas` na Home, estado inicial centralizado na `SearchView`, grade `3×3` de temas e botões `--accent` no `SettingsModal`, idioma 100% PT-BR consistente, Tela Cheia Win32 com `ITaskbarList2::MarkFullscreenWindow`, substituição de `filter: blur` por `radial-gradient` puro no WebView2, focus trap WAI-ARIA nos modais e virtualização `@tanstack/react-virtual` em `AlbumDetailView`, `ArtistDetailView` e `QueueView`.
+
+#### 92. Modos de Densidade da Interface — Compacto (`42px`), Padrão & Confortável (Item 2.7)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src/services/settings.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/settings.ts), [`desktop/src/hooks/useUiDensity.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/hooks/useUiDensity.ts), [`desktop/src/components/SettingsModal/SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx), [`desktop/src/components/MainView/VirtualizedTrackList.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/VirtualizedTrackList.tsx), [`desktop/src/components/MainView/TrackRow.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/TrackRow.tsx), [`desktop/src/components/QueueView/QueueView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/QueueView/QueueView.tsx) e [`desktop/src/components/Sidebar/Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx).
+* **Implementação Concluída:** Seletor em *Configurações > Aparência* persistido em `SettingsService` (`uiDensity`) ajustando instantaneamente altura de linha (`42px` no modo Compacto), espaçamentos, miniaturas e `estimateSize`/`measure()` dos virtualizadores em todas as listas e na `Sidebar`.
+
+#### 93. Retrospectiva Musical Instantânea & Conquistas Locais (*Offline Wrapped & Milestones* — Item 6.9)
+* **Status:** `[Implementado e Validado]` ✅
+* **Localização:** [`desktop/src-tauri/src/stats.rs`](file:///d:/progrmação/programas/TetPlayer/desktop/src-tauri/src/stats.rs), [`desktop/src/components/StatsView/StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx) e [`desktop/src/components/StatsView/StatsShareModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsShareModal.tsx).
+* **Implementação Concluída:** Cálculo local em transação única no SQLite (`favorite_period`, `active_days`, `current_streak_days`, `longest_streak_days`, `period_discovery` e `milestones`), carrossel de *Stories* GPU-only (`translate3d`) + grade de insígnias em `StatsView` e exportação PNG `1200×675` dedicada no `StatsShareModal` portalizado em `document.body`.
+
 
 ---
 
@@ -1117,3 +1319,38 @@ Para definir o que tornará o TetPlayer **inconfundível e superior** às altern
 | `09_command_palette.png` | UI | `[Corrigido]` ✅ | `[Médio]` | Todas as 7 linhas visíveis da `CommandPalette` mostravam botões circulares vermelhos brilhantes simultaneamente, competindo com o item focado. | Destaque colorido `bg-[var(--accent)]` restrito à linha ativa (`isSelected`) e ícone discreto `bg-white/[0.04] text-[#63697e]` nas inativas. | [`CommandPalette.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/CommandPalette/CommandPalette.tsx) |
 | `04_playlist_detail.png` | UX | `[Corrigido]` ✅ | `[Baixo]` | O botão circular `←` ao lado do rótulo `PLAYLIST` repetia a seta `<` de navegação já presente no `TitleBar`. | Removido o botão `←` redundante no cabeçalho da `PlaylistDetailView` (mantendo `onBack?` opcional por retrocompatibilidade). | [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx) |
 | `10_configuracoes.png` / `08_drawer_teatro.png` | UI | `[Corrigido]` ✅ | `[Baixo]` | No `SettingsModal`, o conteúdo cortava bruscamente no rodapé; no Modo Teatro, a pílula `[Música \| Vídeo]` (`h-8 rounded-full`) e a barra flutuante direita (`rounded-xl`) diferiam em altura/raio. | Adicionado gradiente de fade inferior (`h-8`) na área rolável do `SettingsModal` e unificadas altura (`h-9`), raio (`rounded-full`) e vidro (`bg-[#131622]/90`) entre a pílula `[Música \| Vídeo]` e a barra do Modo Teatro. | [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) / [`NowPlayingDrawer.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/NowPlayingDrawer.tsx) |
+
+---
+
+### 6.5 Auditoria Visual & UX/UI ao Vivo — Rodada 2026-12-27 *(100% Implementada e Validada em 2026-12-28 ✅)*
+
+> [!NOTE]
+> **Status da Seção 6.5 (`[Implementado e Validado]` ✅):** Todos os apontamentos das tabelas **A**, **B** e **C** abaixo — juntamente com todas as correções `#01`–`#11` de [`CORRECOES.md`](file:///d:/progrmação/programas/TetPlayer/docs/desktop/CORRECOES.md) — foram integralmente implementados e validados no código-fonte (consolidados no Histórico `#91`). *(Decisões fechadas respeitadas: itens `2.2` OLED Abyss e `2.10` chiado/scratch permanecem inalterados/descartados.)*
+
+#### A. Ganhos Rápidos de Minimalismo, Idioma PT-BR & Polimento (`[Baixo Esforço / Alto Impacto Visual]`)
+
+| Tela / Evidência | Prioridade | Esforço | Oportunidade Observada nos Prints | Melhoria Recomendada | Arquivos Relacionados |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| `SettingsModal` → *Sobre* | **Alta** | Baixo | Botão `"Verificar Atualizações Agora"` usa azul/índigo hardcoded (`bg-indigo-600`) destoando do tema `--accent` ativo (ex.: Rosa Choque). | Trocar para `bg-[var(--accent)]` mantendo 100% de coerência com o tema escolhido e Camaleão. | [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) |
+| `SettingsModal` → *Aparência* | **Alta** | Baixo | Os 9 temas em `grid-cols-4` formam `4 + 4 + 1` órfão (`Laranja`), deixando 75% da 3ª linha vazia e espremendo nomes (`"Camaleão (Dinâmico)"`). | Usar `grid-cols-3` (`3×3` perfeitamente simétrico, zero card órfão e descrições sem quebra excessiva). | [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) |
+| `SettingsModal` → *Sistema* & *Áudio* | **Alta** | Baixo | Badge `"Aguardando Discord"` quebra em 2 linhas apertadas; conteúdo de *Áudio* (`Smart Shuffle`), *Aparência* (`Motion Cover`) e *Sistema* (`Atalhos`) corta no rodapé sem barra/fade evidente; termos `"Off"` e jargão `"Fisher-Yates imparcial"` aparecem expostos. | Aplicar `whitespace-nowrap` no badge, aumentar altura útil (`h-[640px] max-h-[85vh]`) com fade inferior visível de scroll, trocar `"Off"` por `"Desl."` e simplificar descrições técnicas. | [`SettingsModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/SettingsModal/SettingsModal.tsx) |
+| `StatsView` | **Alta** | Baixo | Todas as 10 linhas de *Top Músicas* exibem botões circulares sólidos rosa simultaneamente (poluição visual) e o subtítulo expõe jargão interno (*"persistida no seu SQLite do TetPlayer"*). | Aplicar *Progressive Disclosure*: revelar o Play no hover da linha (como `TrackRow` e `CommandPalette`), unificar cores dos 4 ícones KPI (monocromático + `--accent`) e suavizar o subtítulo para linguagem do ouvinte. | [`StatsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/StatsView/StatsView.tsx) |
+| `SleepTimerControl` & `ShortcutsCheatsheetModal` | **Média** | Baixo | Mistura de inglês com PT-BR: `"SLEEP TIMER"`, `"fade-out 20s"`, `"Cheatsheet de Atalhos"`, `"Always-on-Top"`, `"Spotlight"`, `"Sidebar"`, `"Auto-playlist"`; uma linha de descrição do modal de atalhos trunca cedo (`"...trilho de íc..."`). | Padronizar 100% PT-BR consistente (`"Temporizador"`, `"redução gradual 20s"`, `"Guia de Atalhos"`, `"Mini Player Flutuante"`, `"Busca Rápida"`, `"Barra Lateral"`, `"Playlist automática"`) e ajustar descrição sem truncamento. | [`SleepTimerControl.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/SleepTimerControl.tsx), [`ShortcutsCheatsheetModal.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Modals/ShortcutsCheatsheetModal.tsx), [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx) |
+| `LyricsView` | **Média** | Baixo | Versos rolam diretamente por trás da pílula `[あ→A Romaji]` sem máscara/scrim superior, prejudicando contraste; além disso, empilha duas barras de controle no topo do painel. | Adicionar scrim/fade superior sob a barra do Romaji ou fundir `[あ→A Romaji]` + `[A− XL A+]` na própria linha superior do painel economizando espaço vertical. | [`LyricsView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/LyricsView/LyricsView.tsx) |
+| `VinylStage` (HUD + *Estúdio*) | **Média** | Baixo | Cápsula superior direita aninha 3 bordas concêntricas (*pílula dentro de pílula*); tooltip nativo `"Abrir Estúdio..."` cobre o título do popover quando aberto; descrições dos 12 discos truncam (`"Vinil audiófilo tradicional c..."`) e a lista corta no rodapé sem fade. | Simplificar a cápsula do HUD para uma única superfície limpa com divisores finos, suprimir/trocar `title` para `"Fechar Estúdio"` quando aberto, encurtar legendas dos discos para 2–3 palavras e adicionar fade inferior no scroll do Estúdio. | [`VinylStage.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/NowPlayingDrawer/VinylStage.tsx), [`vinylThemes.ts`](file:///d:/progrmação/programas/TetPlayer/desktop/src/services/vinylThemes.ts) |
+
+#### B. Consistência da Identidade Visual Entre Views (`[Médio Esforço / Muito Alto Impacto]`)
+
+| Área / Views | Prioridade | Esforço | Inconsistência Observada nos Prints | Padronização Recomendada | Arquivos Relacionados |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| **Detalhes de Coleção** (`Playlist`, `Álbum`, `Artista`) | **Alta** | Médio | As 3 páginas parecem de gerações diferentes: `Álbum` e `Artista` ainda têm botão circular `←` redundante no hero (`Playlist` já removeu); `Álbum` tem borda rosa vibrante no hero enquanto `Playlist` usa borda neutra; `Playlist` lista faixas em cards soltos enquanto `Álbum`/`Artista` usam tabela com borda e cabeçalho `# TÍTULO DURAÇÃO`; `Playlist` usa `<kbd>Ctrl+F</kbd>` enquanto `Artista` usa texto plano; `Playlist` omite botões `Shuffle` e `Fixar` no hero. | Unificar o **Sistema de Coleções** com o mesmo padrão limpo: remover o `←` redundante de `Álbum` e `Artista`, adotar a mesma superfície sutil de hero, padronizar a lista de faixas e `<kbd>Ctrl+F</kbd>`, e alinhar botões de ação (`Reproduzir` + ícones circulares `Shuffle`/`Fixar`/`Baixar`). | [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`AlbumDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx), [`ArtistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/ArtistDetailView.tsx) |
+| **`StickyCollectionHeader` × `TitleBar`** | **Alta** | Baixo | Ao rolar qualquer coleção, o título aparece **duplicado** empilhado a 40px de distância (na `TitleBar` e no `StickyCollectionHeader`); além disso, o sticky usa `"Tocar"` enquanto o hero usa `"REPRODUZIR"`, e `Playlist` omite `Shuffle` no sticky enquanto `Artista` inclui. | Ocultar o título do breadcrumb na `TitleBar` quando `StickyCollectionHeader` estiver ativo (ou manter apenas o `StickyCollectionHeader` unificado) e padronizar rótulo/ações (`Play` + `Shuffle`) nas 3 coleções. | [`TitleBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/TitleBar/TitleBar.tsx), [`StickyCollectionHeader.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/StickyCollectionHeader.tsx) |
+| **Unidades de Tempo e Contagem** | **Média** | Baixo | Contagens e durações variam entre telas: `5h 43m` vs `(17 min 7 s)`, `113 músicas` vs `5 faixas` vs `17 itens`; na `Sidebar`, a playlist ativa perde o prefixo `P0pes •` ao sincronizar a contagem. | Criar formatador único (`formatTrackCount` → `"N músicas"`, `formatTotalDuration` → `"Xh Ym"` / `"Y min"`) e preservar o autor no subtítulo da `Sidebar` ao atualizar a contagem. | [`Sidebar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Sidebar/Sidebar.tsx), [`PlaylistDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistDetailView.tsx), [`AlbumDetailView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/AlbumDetailView.tsx) |
+
+#### C. Melhorias Maiores de Design, Espaço & Ergonomia Desktop (`[Médio Esforço / Alto Impacto]`)
+
+| Área / Tela | Prioridade | Esforço | Diagnóstico nos Prints | Proposta Clean UI | Arquivos Relacionados |
+| :--- | :---: | :---: | :--- | :--- | :--- |
+| **`Biblioteca / Home`** (`LibraryOverview` + `Sidebar`) | **Alta** | Médio | 1. O seletor `[Tudo \| Playlists \| Álbuns]` ainda aparece duplicado lado a lado na `Sidebar` e no topo da `Biblioteca`;<br>2. **`Músicas Curtidas`** aparece **3 vezes simultaneamente** na mesma tela com 2 identidades conflitantes (ícone chama escuro na `Sidebar`/`Acesso Rápido` vs. card gradiente roxo vibrante com subtítulo cortado `"Sua coleção automática do YouTub..."` em `Suas Playlists`);<br>3. Um card gigante `"Nova Playlist"` ocupa o 1º slot da grade repetindo o `+` que já está na `Sidebar`. | Remover a duplicação de `[Tudo \| Playlists \| Álbuns]` (ou manter abas contextuais apenas na grade principal quando a `Sidebar` estiver no trilho compacto), unificar a identidade visual de `Músicas Curtidas` (evitando repetir o card em `Suas Playlists` quando já está fixado no `Acesso Rápido`) e remover o card vazio `"Nova Playlist"` da grade deixando a criação pelo botão `+` da barra. | [`LibraryOverview.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/LibraryOverview.tsx), [`PlaylistGridView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/PlaylistGridView.tsx), [`App.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/App.tsx) |
+| **`SearchView` (Estado Inicial em Telas Largas)** | **Média** | Baixo/Médio | Em monitores `1440p`, o estado inicial da busca fica agrupado no canto superior esquerdo deixando ~85% da viewport vazia. | Centralizar o bloco de entrada com `max-w-3xl mx-auto` no estado vazio (estilo Spotlight/Raycast) e exibir abaixo uma grade compacta de *Artistas Mais Ouvidos* com avatares circulares ou *Sugestões Rápidas* locais do SQLite. | [`SearchView.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/MainView/SearchView.tsx) |
+| **`PlayerBar` (Limpeza & Respiro em Pausado)** | **Baixa/Média** | Baixo | O mini visualizador em caixa com borda (`....`) à direita adiciona ruído geométrico quando a música está pausada (e duplica o visualizador grande quando a gaveta está aberta). | Ocultar ou recolher suavemente (`opacity-0` / sem borda de caixa) o mini visualizador quando pausado ou quando o `NowPlayingDrawer` estiver aberto, reduzindo a densidade de ícones à direita. | [`PlayerBar.tsx`](file:///d:/progrmação/programas/TetPlayer/desktop/src/components/Player/PlayerBar.tsx) |

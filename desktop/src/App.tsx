@@ -33,8 +33,10 @@ import { NowPlayingDrawer } from "./components/NowPlayingDrawer/NowPlayingDrawer
 import { MiniPlayer } from "./components/MiniPlayer/MiniPlayer";
 import { UpdateInfo, checkForAppUpdates } from "./services/updater";
 import { UpdateModal } from "./components/UpdateModal/UpdateModal";
-import { SettingsModal } from "./components/SettingsModal/SettingsModal";
+import { SettingsModal, SettingsTabId } from "./components/SettingsModal/SettingsModal";
 import { CommandPalette } from "./components/CommandPalette/CommandPalette";
+import { ShortcutsCheatsheetModal } from "./components/Modals/ShortcutsCheatsheetModal";
+import { ShortcutOsd } from "./components/OSD/ShortcutOsd";
 import { CreatePlaylistModal } from "./components/Modals/CreatePlaylistModal";
 import { AddToPlaylistModal } from "./components/Modals/AddToPlaylistModal";
 import { EditPlaylistModal } from "./components/Modals/EditPlaylistModal";
@@ -46,6 +48,7 @@ import {
 import { SettingsService } from "./services/settings";
 import { PerformanceTelemetry } from "./services/telemetry";
 import { humanizeApiError } from "./utils/errors";
+import { extractCleanAuthorFromSubtitle, formatTrackCount } from "./utils/formatters";
 import { DownloadsService } from "./services/downloads";
 import { NetworkService, useNetworkStatus } from "./services/network";
 
@@ -242,9 +245,11 @@ function AppContent({
     };
   }, [isLibrarySortOpen]);
 
-  // Configurações & Aurora Glow (Aba de Configurações) + Paleta de Comandos (Ctrl+K)
+  // Configurações & Aurora Glow (Aba de Configurações) + Paleta de Comandos (Ctrl+K) + Cheatsheet (?)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [initialSettingsTab, setInitialSettingsTab] = useState<SettingsTabId | undefined>(undefined);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
+  const [isShortcutsHelpOpen, setIsShortcutsHelpOpen] = useState(false);
   const [auroraIntensity, setAuroraIntensity] = useState<number>(() => {
     return SettingsService.getSetting("auroraGlowIntensity");
   });
@@ -258,19 +263,27 @@ function AppContent({
     });
   }, []);
 
-  // Atalhos Globais para Configurações (Ctrl + ,) e Command Palette (Ctrl + K)
+  // Eventos globais de modais acionados por useKeyboardShortcuts (suporta atalhos customizáveis — Item 4.6)
   useEffect(() => {
-    function handleGlobalKeyDown(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === ",") {
-        e.preventDefault();
-        setIsSettingsOpen((prev) => !prev);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setIsCommandPaletteOpen((prev) => !prev);
-      }
-    }
-    window.addEventListener("keydown", handleGlobalKeyDown);
-    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+    const onToggleSettings = () => {
+      setInitialSettingsTab(undefined);
+      setIsSettingsOpen((prev) => !prev);
+    };
+    const onTogglePalette = () => {
+      setIsCommandPaletteOpen((prev) => !prev);
+    };
+    const onToggleShortcutsHelp = () => {
+      setIsShortcutsHelpOpen((prev) => !prev);
+    };
+
+    window.addEventListener("tetplayer:toggle-settings", onToggleSettings);
+    window.addEventListener("tetplayer:toggle-command-palette", onTogglePalette);
+    window.addEventListener("tetplayer:toggle-shortcuts-help", onToggleShortcutsHelp);
+    return () => {
+      window.removeEventListener("tetplayer:toggle-settings", onToggleSettings);
+      window.removeEventListener("tetplayer:toggle-command-palette", onTogglePalette);
+      window.removeEventListener("tetplayer:toggle-shortcuts-help", onToggleShortcutsHelp);
+    };
   }, []);
 
   // Auth state
@@ -290,13 +303,9 @@ function normalizePlaylistList(list: Playlist[]): Playlist[] {
 
 function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
   if (pl.id === "VLLM" || pl.id === "OFFLINE_DOWNLOADS") return pl;
-  const label = `${count} ${count === 1 ? "música" : "músicas"}`;
-  const countRegex = /\d+\s*(?:itens|faixas|músicas|música|songs|tracks|items)\b/i;
-
-  let nextSubtitle = pl.subtitle;
-  if (pl.subtitle && countRegex.test(pl.subtitle)) {
-    nextSubtitle = pl.subtitle.replace(countRegex, label);
-  }
+  const label = formatTrackCount(count);
+  const author = extractCleanAuthorFromSubtitle(pl.subtitle);
+  const nextSubtitle = author ? `${author} • ${label}` : label;
   const nextTrackCount = pl.track_count !== undefined ? label : undefined;
 
   if (nextSubtitle === pl.subtitle && nextTrackCount === pl.track_count) {
@@ -2120,16 +2129,16 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
         className={`flex-col h-full w-full bg-[#0b0c10] text-[#e0e2ec] overflow-hidden relative ${isMiniPlayer ? "hidden" : "flex"
           }`}
       >
-        {/* Fundo Dinâmico Aurora de Alta Resolução (desmontado quando intensidade = 0%) */}
+        {/* Fundo Dinâmico Aurora de Alta Resolução (radial-gradient puro sem filter:blur — zero artefatos WebView2) */}
         {auroraIntensity > 0 && (
           <div
             className="fixed inset-0 pointer-events-none overflow-hidden z-0 transition-opacity duration-300"
             style={{ opacity: auroraIntensity / 100 }}
           >
-            <div className="absolute -top-[15%] -left-[10%] w-[60vw] h-[60vw] rounded-full aurora-blob-1 blur-[90px] opacity-90" />
-            <div className="absolute top-[15%] -right-[10%] w-[55vw] h-[55vw] rounded-full aurora-blob-2 blur-[100px] opacity-80" />
-            <div className="absolute -bottom-[15%] left-[20%] w-[50vw] h-[50vw] rounded-full aurora-blob-3 blur-[90px] opacity-85" />
-            <div className="absolute inset-0 bg-[#0b0c10]/45 backdrop-blur-[1px]" />
+            <div className="absolute -top-[18%] -left-[12%] w-[68vw] h-[68vw] aurora-blob-1 opacity-90" />
+            <div className="absolute top-[12%] -right-[12%] w-[62vw] h-[62vw] aurora-blob-2 opacity-80" />
+            <div className="absolute -bottom-[18%] left-[18%] w-[58vw] h-[58vw] aurora-blob-3 opacity-85" />
+            <div className="absolute inset-0 bg-[#0b0c10]/45" />
           </div>
         )}
 
@@ -2141,6 +2150,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
           selectedArtist={selectedArtist}
           isNowPlayingOpen={isNowPlayingOpen}
           nowPlayingTab={nowPlayingTab}
+          nowPlayingMediaMode={nowPlayingMediaMode}
           showLyrics={showLyrics}
           canGoBack={historyState.index > 0}
           canGoForward={historyState.index < historyState.stack.length - 1}
@@ -2148,6 +2158,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
           onGoForward={handleGoForward}
           isHeaderScrolled={isHeaderScrolled}
           onOpenCommandPalette={handleOpenCommandPalette}
+          onOpenShortcutsHelp={() => setIsShortcutsHelpOpen(true)}
         />
 
         {/* Corpo Principal (Sidebar + Conteúdo Central) */}
@@ -2179,6 +2190,13 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
             playlistHistory={playlistHistory}
             pinnedPlaylistIds={pinnedPlaylistIds}
             setPinnedPlaylistIds={setPinnedPlaylistIds}
+            hideCollectionFilterPills={
+              activeTab === "library" &&
+              !selectedPlaylist &&
+              !selectedAlbum &&
+              !selectedArtist
+            }
+            externalFilterMode={librarySection}
           />
 
           {/* Área Central */}
@@ -2268,6 +2286,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                         onPlayAlbumQuick={handlePlayAlbumQuick}
                         pinnedAlbumIds={pinnedPlaylistIds}
                         onTogglePinAlbum={handleTogglePinPlaylist}
+                        scrollRef={mainScrollRef}
                         error={artistDetailError}
                         onRetry={() => handleSelectArtist(selectedArtist)}
                       />
@@ -2284,6 +2303,29 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                         onDeletePlaylist={(pl) => setDeletingPlaylist(pl)}
                         onReorderTrack={handleReorderPlaylistTrack}
                         onRemoveDuplicateTracks={handleRemoveDuplicateTracks}
+                        isPinned={pinnedPlaylistIds.includes(selectedPlaylist.id)}
+                        onTogglePin={() => handleTogglePinPlaylist(selectedPlaylist.id)}
+                        onShufflePlaylist={(customTracks) => {
+                          const rawQueue =
+                            customTracks && customTracks.length > 0 ? customTracks : playlistTracks;
+                          const queue = !NetworkService.isOnline()
+                            ? rawQueue.filter((t) => DownloadsService.isDownloaded(t.id))
+                            : rawQueue;
+                          const finalQueue = [...(queue.length > 0 ? queue : rawQueue)];
+                          if (finalQueue.length > 0) {
+                            for (let i = finalQueue.length - 1; i > 0; i--) {
+                              const j = Math.floor(Math.random() * (i + 1));
+                              [finalQueue[i], finalQueue[j]] = [finalQueue[j], finalQueue[i]];
+                            }
+                            markPlaylistListened(selectedPlaylist.id);
+                            playTrackWithQueue(
+                              finalQueue[0],
+                              finalQueue,
+                              0,
+                              selectedPlaylist.id
+                            );
+                          }
+                        }}
                         onPlayPlaylist={(customTracks) => {
                           const rawQueue =
                             customTracks && customTracks.length > 0 ? customTracks : playlistTracks;
@@ -2330,6 +2372,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                         onPlayAlbumQuick={handlePlayAlbumQuick}
                         pinnedAlbumIds={pinnedPlaylistIds}
                         onTogglePinAlbum={handleTogglePinPlaylist}
+                        scrollRef={mainScrollRef}
                         error={albumDetailError}
                         onRetry={() => handleSelectAlbum(selectedAlbum)}
                       />
@@ -2444,7 +2487,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                                 }}
                                 title="Filtrar playlists e álbuns"
                                 aria-label="Filtrar na biblioteca"
-                                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#131622] hover:bg-[#1a1e2c] border border-[#232738] text-[#8c91a4] hover:text-white transition-all cursor-pointer"
+                                className="w-8 h-8 flex items-center justify-center rounded-xl bg-[#131622] hover:bg-[#1a1e2c] border border-[#232738] text-[#8c91a4] hover:text-white transition-colors cursor-pointer"
                               >
                                 <Search className="w-3.5 h-3.5" />
                               </button>
@@ -2462,7 +2505,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                                 aria-label="Ordenar biblioteca por"
                                 aria-expanded={isLibrarySortOpen}
                                 aria-haspopup="listbox"
-                                className={`flex items-center justify-between gap-2 bg-[#131622] hover:bg-[#191d2c] border rounded-xl px-2.5 py-1.5 text-xs font-medium text-white transition-all cursor-pointer select-none ${isLibrarySortOpen
+                                className={`flex items-center justify-between gap-2 bg-[#131622] hover:bg-[#191d2c] border rounded-xl px-2.5 py-1.5 text-xs font-medium text-white transition-colors cursor-pointer select-none ${isLibrarySortOpen
                                   ? "border-[var(--accent)] ring-1 ring-[var(--accent-glow)]/40"
                                   : "border-[#232738] hover:border-[#323850]"
                                   }`}
@@ -2512,7 +2555,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                                           setLibrarySortBy(opt.value);
                                           setIsLibrarySortOpen(false);
                                         }}
-                                        className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer text-left ${isSelected
+                                        className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer text-left ${isSelected
                                           ? "bg-[var(--accent-subtle)] text-white border border-[var(--accent-border)] font-semibold shadow-sm"
                                           : "text-[#c4c8d8] hover:text-white hover:bg-white/5 border border-transparent"
                                           }`}
@@ -2540,7 +2583,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                                 title="Grade Padrão (Cards maiores)"
                                 aria-label="Grade padrão"
                                 aria-pressed={libraryDensity === "comfortable"}
-                                className={`p-1.5 rounded-lg transition-all cursor-pointer ${libraryDensity === "comfortable"
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${libraryDensity === "comfortable"
                                   ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] shadow-sm"
                                   : "text-[#71778c] hover:text-white border border-transparent"
                                   }`}
@@ -2553,7 +2596,7 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
                                 title="Grade Compacta (Mais itens por linha)"
                                 aria-label="Grade compacta"
                                 aria-pressed={libraryDensity === "compact"}
-                                className={`p-1.5 rounded-lg transition-all cursor-pointer ${libraryDensity === "compact"
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${libraryDensity === "compact"
                                   ? "bg-[var(--accent-subtle)] text-[var(--accent-text)] border border-[var(--accent-border)] shadow-sm"
                                   : "text-[#71778c] hover:text-white border border-transparent"
                                   }`}
@@ -2690,10 +2733,17 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
           {(isNowPlayingOpen || showLyrics || isDrawerClosing) && <NowPlayingDrawer />}
         </div>
 
-        {/* Player Inferior Persistente (oculto no Modo Vinil Imersivo, que traz controles táteis integrados ao deck) */}
-        {!((isNowPlayingOpen || showLyrics) && !isDrawerClosing && nowPlayingMediaMode === "vinyl") && (
+        {/* Player Inferior Persistente (mantido montado para evitar reflow de 80px ao entrar/sair do Vinil; coberto pela camada z-[45] do Vinil) */}
+        <div
+          inert={
+            (isNowPlayingOpen || showLyrics) && !isDrawerClosing && nowPlayingMediaMode === "vinyl"
+              ? true
+              : undefined
+          }
+          className="shrink-0"
+        >
           <PlayerBar />
-        )}
+        </div>
       </div>
 
       {/* Modal de Nova Atualização na Branch Main */}
@@ -2707,7 +2757,11 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
       {/* Modal Central de Configurações */}
       <SettingsModal
         isOpen={isSettingsOpen}
-        onClose={handleCloseSettings}
+        initialTab={initialSettingsTab}
+        onClose={() => {
+          setInitialSettingsTab(undefined);
+          handleCloseSettings();
+        }}
         auth={auth}
         isCheckingAuth={isCheckingAuth}
         onRefreshAuth={handleRefreshAuth}
@@ -2715,6 +2769,19 @@ function syncPlaylistTrackCount(pl: Playlist, count: number): Playlist {
         onGoogleLogout={handleGoogleLogout}
         onForceAnonymous={handleGoogleLogout}
       />
+
+      {/* Guia Rápido de Atalhos (?) — Item 4.6 */}
+      <ShortcutsCheatsheetModal
+        isOpen={isShortcutsHelpOpen}
+        onClose={() => setIsShortcutsHelpOpen(false)}
+        onCustomizeShortcuts={() => {
+          setInitialSettingsTab("system");
+          setIsSettingsOpen(true);
+        }}
+      />
+
+      {/* Micro-OSD Translúcido de Atalhos — Item 2.15 */}
+      <ShortcutOsd />
 
       {/* Paleta de Comandos Rápidos (Spotlight Musical Ctrl+K) */}
       <CommandPalette

@@ -3,6 +3,7 @@ import { ListPlus, X, Search, Loader2, Music, Plus, Check, Disc3, AlertTriangle 
 import { Playlist, Track } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { humanizeApiError } from "../../utils/errors";
 import { getExistingTrackCountByPlaylist } from "../../services/libraryIndex";
 
@@ -38,6 +39,9 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   const closeDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const backdropMouseDownRef = useRef(false);
   const addedTrackIdsByPlaylistRef = useRef<Map<string, Set<string>>>(new Map());
+  const modalCardRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(isOpen, modalCardRef);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(isOpen, onClose, 140);
@@ -165,11 +169,12 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
         }
         backdropMouseDownRef.current = false;
       }}
-      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      className={`fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#05060b]/86 backdrop-blur-xs select-none cursor-pointer ${backdropClassName}`}
     >
       <div
+        ref={modalCardRef}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full max-w-md bg-[#12141f]/95 border border-[#272c3f] rounded-2xl p-6 shadow-2xl relative cursor-default space-y-4 flex flex-col max-h-[85vh] ${modalClassName}`}
+        className={`w-full max-w-md bg-[#12141f] border border-[#272c3f] rounded-2xl p-6 shadow-2xl relative cursor-default space-y-4 flex flex-col max-h-[85vh] ${modalClassName}`}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#212638] pb-3 shrink-0">
@@ -270,7 +275,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
               onClose();
               onCreateNewPlaylist(sourceAlbumTitle, isMultiple ? targetTracks : undefined);
             }}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50 text-xs font-semibold shrink-0 cursor-pointer transition-all"
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 disabled:opacity-50 text-xs font-semibold shrink-0 cursor-pointer transition-opacity"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{isMultiple ? "Criar do Álbum" : "Criar Nova"}</span>
@@ -296,7 +301,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                   type="button"
                   disabled={!!addingToId}
                   onClick={() => handleSelectPlaylist(pl)}
-                  className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition-all cursor-pointer text-left ${
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl border transition-colors cursor-pointer text-left ${
                     isDone
                       ? "bg-emerald-950/40 border-emerald-600/50 text-emerald-300"
                       : isAwaitingDuplicateConfirm

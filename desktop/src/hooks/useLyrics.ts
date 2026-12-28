@@ -171,10 +171,13 @@ export function useLyrics({
   }, []);
 
   const lyricsContainerRef = useRef<HTMLDivElement>(null);
+  const lyricsTrackRef = useRef<HTMLDivElement>(null);
   const activeLyricRef = useRef<HTMLDivElement>(null);
   const userScrollingLyricsRef = useRef(false);
   const userScrollTimeoutRef = useRef<number | null>(null);
   const lastActiveIndexRef = useRef<number>(-1);
+  const gpuTranslateYRef = useRef<number>(0);
+  const isGpuModeRef = useRef<boolean>(false);
 
   // Carregamento de Letras Sincronizadas com Resiliência e Cache Global
   useEffect(() => {
@@ -271,90 +274,156 @@ export function useLyrics({
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
   const suppressNextAutoScrollRef = useRef(false);
 
-  // Motor de Deslizamento Contínuo Suave (sem overshoot/pop vertical)
-  const scrollToTargetKinetic = useCallback((targetScroll: number, isDirectSeek: boolean) => {
-    const container = lyricsContainerRef.current;
-    if (!container) return;
-
-    // Cancela qualquer animação ou timeout de guarda anterior para evitar race condition em versos rápidos
-    const myGen = ++programmaticScrollGenRef.current;
-    if (rafIdRef.current !== null) {
-      cancelAnimationFrame(rafIdRef.current);
-      rafIdRef.current = null;
+  // Lê o deslocamento Y atual (incluindo durante uma transição CSS em andamento) para bake sem salto
+  const readCurrentGpuOffsetY = useCallback((): number => {
+    const track = lyricsTrackRef.current;
+    if (!track) return Math.max(0, gpuTranslateYRef.current);
+    try {
+      const style = window.getComputedStyle(track);
+      const t = style.transform;
+      if (t && t !== "none") {
+        if (typeof DOMMatrixReadOnly !== "undefined") {
+          const mat = new DOMMatrixReadOnly(t);
+          if (Number.isFinite(mat.m42)) {
+            return Math.max(0, -mat.m42);
+          }
+        }
+        const match = t.match(/matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([-\d.]+)\)/);
+        if (match) {
+          const val = parseFloat(match[1]);
+          if (Number.isFinite(val)) return Math.max(0, -val);
+        }
+      }
+    } catch {
+      // Fallback seguro em ambientes sem DOMMatrix (ex.: jsdom)
     }
+    return Math.max(0, gpuTranslateYRef.current);
+  }, []);
+
+  // Converte o deslocamento GPU de volta para scrollTop nativo (ao iniciar rolagem manual)
+  const bakeGpuOffsetToScrollTop = useCallback(() => {
+    const container = lyricsContainerRef.current;
+    const track = lyricsTrackRef.current;
+    if (!container || !track || !isGpuModeRef.current) return;
+
+    const currentY = readCurrentGpuOffsetY();
+    isProgrammaticScrollRef.current = true;
+    track.style.transition = "none";
+    track.style.transform = "translate3d(0, 0, 0)";
+    gpuTranslateYRef.current = 0;
+    isGpuModeRef.current = false;
+
+    if (currentY > 0.5) {
+      container.scrollTop = currentY;
+    }
+
     if (programmaticScrollTimeoutRef.current !== null) {
       window.clearTimeout(programmaticScrollTimeoutRef.current);
-      programmaticScrollTimeoutRef.current = null;
     }
-
-    const startScroll = container.scrollTop;
-    const distance = targetScroll - startScroll;
-
-    const releaseProgrammaticGuard = () => {
-      programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-        if (programmaticScrollGenRef.current === myGen) {
-          isProgrammaticScrollRef.current = false;
-          programmaticScrollTimeoutRef.current = null;
-        }
-      }, 160);
-    };
-
-    if (Math.abs(distance) < 2) {
-      if (Math.abs(distance) >= 0.5) {
-        isProgrammaticScrollRef.current = true;
-        container.scrollTop = targetScroll;
-        releaseProgrammaticGuard();
-      } else {
+    const myGen = ++programmaticScrollGenRef.current;
+    programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+      if (programmaticScrollGenRef.current === myGen) {
         isProgrammaticScrollRef.current = false;
+        programmaticScrollTimeoutRef.current = null;
       }
-      setIsFastScrolling(false);
-      return;
-    }
+    }, 80);
+  }, [readCurrentGpuOffsetY]);
 
-    const isReduced = SettingsService.getSetting("reducedMotion");
-    if (isReduced) {
-      isProgrammaticScrollRef.current = true;
-      container.scrollTop = targetScroll;
-      setIsFastScrolling(false);
-      releaseProgrammaticGuard();
-      return;
-    }
+  // Motor de Deslizamento 100% GPU (translate3d no compositor — 144 FPS reais, zero rAF em scrollTop)
+  const scrollToTargetKinetic = useCallback(
+    (targetScroll: number, isDirectSeek: boolean) => {
+      const container = lyricsContainerRef.current;
+      const track = lyricsTrackRef.current;
+      if (!container) return;
 
-    const duration = calculateScrollDuration(distance, isDirectSeek);
-    const isLargeJump = Math.abs(distance) > 260;
-    if (isLargeJump) {
-      setIsFastScrolling(true);
-    }
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      const clampedTarget = Math.max(0, Math.min(targetScroll, maxScroll));
 
-    const startTime = performance.now();
-    isProgrammaticScrollRef.current = true;
-
-    const step = (now: number) => {
-      if (programmaticScrollGenRef.current !== myGen) return;
-
-      const elapsed = now - startTime;
-      const progress = Math.min(1, elapsed / duration);
-      // Usa desaceleração cúbica contínua sem quique (zero pop visual)
-      const ease = kineticEaseOut(progress);
-
-      container.scrollTop = startScroll + distance * ease;
-
-      if (progress > 0.85 && isLargeJump) {
-        setIsFastScrolling(false);
-      }
-
-      if (progress < 1) {
-        rafIdRef.current = requestAnimationFrame(step);
-      } else {
-        container.scrollTop = targetScroll;
+      const myGen = ++programmaticScrollGenRef.current;
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
-        setIsFastScrolling(false);
-        releaseProgrammaticGuard();
       }
-    };
+      if (programmaticScrollTimeoutRef.current !== null) {
+        window.clearTimeout(programmaticScrollTimeoutRef.current);
+        programmaticScrollTimeoutRef.current = null;
+      }
 
-    rafIdRef.current = requestAnimationFrame(step);
-  }, []);
+      // Fallback para ambientes onde o wrapper interno não está montado
+      if (!track) {
+        isProgrammaticScrollRef.current = true;
+        container.scrollTop = clampedTarget;
+        setIsFastScrolling(false);
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+          if (programmaticScrollGenRef.current === myGen) {
+            isProgrammaticScrollRef.current = false;
+            programmaticScrollTimeoutRef.current = null;
+          }
+        }, 120);
+        return;
+      }
+
+      const isReduced = SettingsService.getSetting("reducedMotion");
+      const currentVisualY = isGpuModeRef.current
+        ? readCurrentGpuOffsetY()
+        : container.scrollTop;
+      const distance = clampedTarget - currentVisualY;
+
+      isProgrammaticScrollRef.current = true;
+
+      // Se estava em modo manual (scrollTop > 0), transfere o estado atual para GPU antes de animar
+      if (!isGpuModeRef.current && container.scrollTop > 0.5) {
+        track.style.transition = "none";
+        track.style.transform = `translate3d(0, ${-currentVisualY}px, 0)`;
+        container.scrollTop = 0;
+        gpuTranslateYRef.current = currentVisualY;
+        isGpuModeRef.current = true;
+        // Força flush de layout único para a transição CSS partir exatamente de currentVisualY
+        void track.offsetHeight;
+      } else {
+        isGpuModeRef.current = true;
+      }
+
+      const releaseGuard = (ms: number) => {
+        programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+          if (programmaticScrollGenRef.current === myGen) {
+            isProgrammaticScrollRef.current = false;
+            programmaticScrollTimeoutRef.current = null;
+          }
+        }, ms);
+      };
+
+      if (Math.abs(distance) < 1 || isReduced) {
+        track.style.transition = "none";
+        track.style.transform = `translate3d(0, ${-clampedTarget}px, 0)`;
+        gpuTranslateYRef.current = clampedTarget;
+        setIsFastScrolling(false);
+        releaseGuard(80);
+        return;
+      }
+
+      const duration = Math.min(580, Math.max(240, calculateScrollDuration(distance, isDirectSeek)));
+      track.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+      track.style.transform = `translate3d(0, ${-clampedTarget}px, 0)`;
+      gpuTranslateYRef.current = clampedTarget;
+      setIsFastScrolling(false);
+      releaseGuard(duration + 60);
+    },
+    [readCurrentGpuOffsetY]
+  );
+
+  // Reseta offset GPU ao trocar de música
+  useEffect(() => {
+    gpuTranslateYRef.current = 0;
+    isGpuModeRef.current = false;
+    if (lyricsTrackRef.current) {
+      lyricsTrackRef.current.style.transition = "none";
+      lyricsTrackRef.current.style.transform = "translate3d(0, 0, 0)";
+    }
+    if (lyricsContainerRef.current) {
+      lyricsContainerRef.current.scrollTop = 0;
+    }
+  }, [currentTrack?.id]);
 
   useEffect(() => {
     return () => {
@@ -406,7 +475,22 @@ export function useLyrics({
     }
   }, [activeLyricIndex, isNowPlayingOpen, nowPlayingTab, showLyrics, scrollToTargetKinetic]);
 
+  const suppressManualScrollDetection = useCallback((durationMs = 380) => {
+    const myGen = ++programmaticScrollGenRef.current;
+    isProgrammaticScrollRef.current = true;
+    if (programmaticScrollTimeoutRef.current !== null) {
+      window.clearTimeout(programmaticScrollTimeoutRef.current);
+    }
+    programmaticScrollTimeoutRef.current = window.setTimeout(() => {
+      if (programmaticScrollGenRef.current === myGen) {
+        isProgrammaticScrollRef.current = false;
+        programmaticScrollTimeoutRef.current = null;
+      }
+    }, durationMs);
+  }, []);
+
   const recenterIfNotUserScrolling = useCallback(() => {
+    suppressManualScrollDetection(420);
     if (userScrollingLyricsRef.current) return;
     if (activeLyricRef.current && lyricsContainerRef.current) {
       const container = lyricsContainerRef.current;
@@ -417,10 +501,36 @@ export function useLyrics({
       );
       scrollToTargetKinetic(targetScroll, false);
     }
-  }, [scrollToTargetKinetic]);
+  }, [scrollToTargetKinetic, suppressManualScrollDetection]);
+
+  const handleManualScrollIntent = useCallback(() => {
+    if (isGpuModeRef.current) {
+      bakeGpuOffsetToScrollTop();
+    }
+    userScrollingLyricsRef.current = true;
+    setIsUserScrolledAway(true);
+    if (userScrollTimeoutRef.current) window.clearTimeout(userScrollTimeoutRef.current);
+    userScrollTimeoutRef.current = window.setTimeout(() => {
+      userScrollingLyricsRef.current = false;
+      setIsUserScrolledAway(false);
+      if (activeLyricRef.current && lyricsContainerRef.current) {
+        const container = lyricsContainerRef.current;
+        const activeEl = activeLyricRef.current;
+        const targetScroll = Math.max(
+          0,
+          activeEl.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2
+        );
+        scrollToTargetKinetic(targetScroll, false);
+      }
+    }, 4500);
+  }, [bakeGpuOffsetToScrollTop, scrollToTargetKinetic]);
 
   function handleLyricsContainerScroll() {
     if (isProgrammaticScrollRef.current) return;
+
+    if (isGpuModeRef.current) {
+      bakeGpuOffsetToScrollTop();
+    }
 
     if (rafIdRef.current !== null) {
       cancelAnimationFrame(rafIdRef.current);
@@ -500,10 +610,13 @@ export function useLyrics({
     isUserScrolledAway,
     isFastScrolling,
     lyricsContainerRef,
+    lyricsTrackRef,
     activeLyricRef,
+    handleManualScrollIntent,
     handleLyricsContainerScroll,
     handleRecenterLyrics,
     recenterIfNotUserScrolling,
+    suppressManualScrollDetection,
     handleLyricClick,
     retryLyrics,
   };

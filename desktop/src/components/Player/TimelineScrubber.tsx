@@ -40,6 +40,16 @@ function findLyricSnippetForTime(lyrics: LyricLine[], time: number): string | nu
 }
 
 /**
+ * Formata o delta relativo (`+0:42` / `-0:18`) entre o ponto sob o mouse e a posição atual (Item 2.16).
+ */
+export function formatRelativeTimeDelta(targetSec: number, currentSec: number): string | null {
+  const diff = Math.round(targetSec - currentSec);
+  if (!Number.isFinite(diff) || Math.abs(diff) < 1) return null;
+  const sign = diff > 0 ? "+" : "-";
+  return `${sign}${formatTime(Math.abs(diff))}`;
+}
+
+/**
  * Componente atômico e memoizado para a linha do tempo / scrubber de reprodução.
  * Consome isoladamente o PlaybackProgressContext para impedir que o PlayerBar
  * e seus elementos filhos (botões centrais, capa, volume) re-renderizem nos ticks de áudio.
@@ -51,7 +61,7 @@ export const TimelineScrubber = memo(function TimelineScrubber({
   onSeek,
   currentTrack,
 }: TimelineScrubberProps) {
-  const { currentTime, duration } = usePlaybackProgress();
+  const { currentTime, duration, buffered } = usePlaybackProgress();
   const [isDragging, setIsDragging] = useState(false);
   const [dragValue, setDragValue] = useState(0);
 
@@ -70,6 +80,11 @@ export const TimelineScrubber = memo(function TimelineScrubber({
 
   const isDisabled = disabled || duration <= 0;
   const displayTime = isDragging ? dragValue : currentTime;
+  const progressRatio = duration > 0 ? Math.max(0, Math.min(1, displayTime / duration)) : 0;
+  const bufferedRatio =
+    duration > 0 ? Math.max(progressRatio, Math.min(1, (buffered || 0) / duration)) : 0;
+  const hoverDeltaText =
+    hoverState && !isDisabled ? formatRelativeTimeDelta(hoverState.time, displayTime) : null;
 
   useEffect(() => {
     const trackId = currentTrack?.id;
@@ -193,16 +208,27 @@ export const TimelineScrubber = memo(function TimelineScrubber({
         onMouseLeave={handleMouseLeave}
         className="relative flex-1 py-2 flex items-center group cursor-pointer"
       >
-        {/* Tooltip de Preview no Hover (GPU translate3d sem layout thrashing) */}
+        {/* Tooltip de Preview no Hover (elevado acima da PlayerBar para não colidir com Play/Pause — CORRECOES #08) */}
         {hoverState && !isDisabled && (
           <div
-            className="absolute left-0 bottom-full mb-2 z-50 pointer-events-none flex flex-col items-center animate-view-fade will-change-transform"
+            data-testid="scrubber-hover-tooltip"
+            className="absolute left-0 bottom-full mb-12 z-50 pointer-events-none flex flex-col items-center animate-view-fade will-change-transform"
             style={{ transform: `translate3d(${hoverState.x}px, 0, 0) translateX(-50%)` }}
           >
-            <div className="bg-[#12141c]/95 border border-[#2b3042] text-white px-2.5 py-1.5 rounded-lg shadow-xl shadow-black/60 flex flex-col items-center gap-1 max-w-[200px] text-center backdrop-blur-md">
-              <span className="font-mono text-[11px] font-bold text-[var(--accent-text)]">
-                {formatTime(hoverState.time)}
-              </span>
+            <div className="bg-[#12141c]/95 border border-[#2b3042] text-white px-2.5 py-1.5 rounded-lg shadow-xl shadow-black/60 flex flex-col items-center gap-1 max-w-[215px] text-center backdrop-blur-md">
+              <div className="flex items-center gap-1.5 font-mono text-[11px]">
+                <span className="font-bold text-[var(--accent-text)]">
+                  {formatTime(hoverState.time)}
+                </span>
+                {hoverDeltaText && (
+                  <span
+                    data-testid="scrubber-hover-delta"
+                    className="px-1.5 py-0.2 rounded bg-white/[0.08] text-[10px] font-semibold text-[#c7cde0]"
+                  >
+                    {hoverDeltaText}
+                  </span>
+                )}
+              </div>
               {hoverState.lyric && (
                 <span className="text-[10px] text-[#d1d5db] font-sans leading-tight line-clamp-2">
                   &ldquo;{hoverState.lyric}&rdquo;
@@ -214,24 +240,37 @@ export const TimelineScrubber = memo(function TimelineScrubber({
           </div>
         )}
 
-        {/* Barra Linear Reta Clássica */}
-        <input
-          type="range"
-          min={0}
-          max={duration || 100}
-          value={displayTime}
-          onChange={handleInputChange}
-          onPointerDown={handlePointerDown}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          disabled={isDisabled}
-          aria-label="Posição da música na linha do tempo"
-          aria-valuemin={0}
-          aria-valuemax={duration || 100}
-          aria-valuenow={displayTime}
-          data-testid="scrubber-range-input"
-          className="w-full h-1 bg-[#232733] hover:bg-[#2e3344] rounded-full accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed origin-center hover:scale-y-150 transition-[transform,background-color] duration-150 ease-out will-change-transform"
-        />
+        {/* Trilha Composta com Indicador de Buffer GPU (scaleX) + Barra Linear (Item 2.16) */}
+        <div className="relative w-full flex items-center">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 h-1 rounded-full bg-[#1d212e] overflow-hidden group-hover:scale-y-150 transition-transform duration-150 ease-out origin-center"
+          >
+            <div
+              data-testid="scrubber-buffer-bar"
+              className="h-full w-full origin-left bg-white/[0.22] will-change-transform transition-transform duration-200 ease-out"
+              style={{ transform: `scaleX(${bufferedRatio.toFixed(4)})` }}
+            />
+          </div>
+
+          <input
+            type="range"
+            min={0}
+            max={duration || 100}
+            value={displayTime}
+            onChange={handleInputChange}
+            onPointerDown={handlePointerDown}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+            disabled={isDisabled}
+            aria-label="Posição da música na linha do tempo"
+            aria-valuemin={0}
+            aria-valuemax={duration || 100}
+            aria-valuenow={displayTime}
+            data-testid="scrubber-range-input"
+            className="relative z-10 w-full h-1 bg-transparent rounded-full accent-[var(--accent)] cursor-pointer disabled:cursor-not-allowed origin-center hover:scale-y-150 transition-transform duration-150 ease-out will-change-transform"
+          />
+        </div>
       </div>
 
       <span data-testid="scrubber-duration" className="w-8 text-left">

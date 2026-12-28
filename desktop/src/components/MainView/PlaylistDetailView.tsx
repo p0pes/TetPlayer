@@ -17,10 +17,20 @@ import {
   Copy,
   Pause,
   RefreshCw,
+  Shuffle,
+  Pin,
+  Flame,
 } from "lucide-react";
 import { Playlist, Track } from "../../types";
+import { StickyCollectionHeader } from "./StickyCollectionHeader";
 import { VirtualizedTrackList } from "./VirtualizedTrackList";
 import { upgradeArtworkQuality } from "../../utils/artwork";
+import {
+  extractCleanAuthorFromSubtitle,
+  formatCollectionDuration,
+  formatTrackCount,
+  parseDurationToSeconds,
+} from "../../utils/formatters";
 import { usePlaylistDownload } from "../../services/downloads";
 import { findDuplicatePlaylistTracks } from "../../services/libraryIndex";
 
@@ -47,18 +57,6 @@ const sortOptionLabels: Record<PlaylistSortOption, string> = {
   duration_asc: "Duração (Mais curtas)",
 };
 
-function parseDurationToSeconds(duration?: string, durationSeconds?: number): number {
-  if (typeof durationSeconds === "number" && !isNaN(durationSeconds)) {
-    return durationSeconds;
-  }
-  if (!duration) return 0;
-  const parts = duration.split(":").map(Number);
-  if (parts.some(isNaN)) return 0;
-  if (parts.length === 2) return parts[0] * 60 + parts[1];
-  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-  return 0;
-}
-
 interface PlaylistDetailViewProps {
   playlist: Playlist;
   tracks: Track[];
@@ -68,6 +66,9 @@ interface PlaylistDetailViewProps {
   loadingTrackId: string | null;
   onBack?: () => void;
   onPlayPlaylist: (customTracks?: Track[]) => void;
+  onShufflePlaylist?: (customTracks?: Track[]) => void;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
   onPlayTrack: (track: Track, index: number, customQueue?: Track[]) => void;
   onTogglePlayPause?: () => void;
   onEditPlaylist?: (playlist: Playlist) => void;
@@ -87,6 +88,9 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
   isPlaying,
   loadingTrackId,
   onPlayPlaylist,
+  onShufflePlaylist,
+  isPinned = false,
+  onTogglePin,
   onPlayTrack,
   onTogglePlayPause,
   onEditPlaylist,
@@ -175,6 +179,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
   const [isRemovingDuplicates, setIsRemovingDuplicates] = useState(false);
   const filterInputRef = useRef<HTMLInputElement>(null);
   const sortRef = useRef<HTMLDivElement>(null);
+  const heroHeaderRef = useRef<HTMLDivElement>(null);
 
   // Reseta busca e ordenação quando o usuário muda de playlist
   useEffect(() => {
@@ -311,27 +316,68 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
       (acc, t) => acc + parseDurationToSeconds(t.duration, t.duration_seconds),
       0
     );
-    if (totalSecs <= 0) return "";
-    const hours = Math.floor(totalSecs / 3600);
-    const mins = Math.floor((totalSecs % 3600) / 60);
-    if (hours > 0) return `${hours}h ${mins}m`;
-    return `${mins} min`;
+    return formatCollectionDuration(totalSecs);
   }, [tracks]);
 
-  const cleanAuthorSubtitle = useMemo(() => {
-    if (!playlist.subtitle) return "";
-    // Remove contagens duplicadas vindas do YouTube Music (ex: "Autor • 110 itens" -> "Autor")
-    const cleaned = playlist.subtitle
-      .replace(/(?:^|\s*[•·-]\s*)\d+\s*(?:itens|faixas|músicas|songs|tracks|items)\b.*$/i, "")
-      .trim();
-    return cleaned;
-  }, [playlist.subtitle]);
+  const cleanAuthorSubtitle = useMemo(
+    () => extractCleanAuthorFromSubtitle(playlist.subtitle),
+    [playlist.subtitle]
+  );
+
+  const handleShuffleClick = useCallback(() => {
+    if (displayedTracks.length === 0) return;
+    if (onShufflePlaylist) {
+      onShufflePlaylist(displayedTracks);
+      return;
+    }
+    const shuffled = [...displayedTracks];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    onPlayPlaylist(shuffled);
+  }, [displayedTracks, onShufflePlaylist, onPlayPlaylist]);
+
+  const handleStickyPlayToggle = useCallback(() => {
+    if (displayedTracks.length === 0) return;
+    if (isCurrentPlaylistPlaying && onTogglePlayPause && !isFilteringOrSorting) {
+      onTogglePlayPause();
+    } else {
+      onPlayPlaylist(displayedTracks);
+    }
+  }, [
+    displayedTracks,
+    isCurrentPlaylistPlaying,
+    onTogglePlayPause,
+    isFilteringOrSorting,
+    onPlayPlaylist,
+  ]);
 
   return (
     <div className="space-y-4">
-      {/* Header Clean da Playlist */}
-      <div className="flex flex-col sm:flex-row items-center sm:items-start gap-6 bg-gradient-to-r from-[var(--accent-subtle)] via-[#161824]/90 to-[#0e1017]/90 p-6 rounded-2xl border border-white/[0.07] shadow-xl">
-        <div className="w-36 h-36 rounded-xl bg-gradient-to-br from-indigo-600 via-purple-700 to-pink-600 overflow-hidden shrink-0 shadow-2xl border border-white/[0.08] flex items-center justify-center">
+      <StickyCollectionHeader
+        heroRef={heroHeaderRef}
+        scrollContainerRef={scrollRef}
+        title={playlist.title}
+        subtitle={formatTrackCount(tracks.length)}
+        artworkUrl={!hasImageError ? playlist.artwork_url : null}
+        fallbackIcon="playlist"
+        isPlayingCollection={isCurrentPlaylistPlaying && !isFilteringOrSorting}
+        isPlayingAudio={isPlaying}
+        disabledPlay={displayedTracks.length === 0}
+        onPlayToggle={handleStickyPlayToggle}
+        onShuffle={handleShuffleClick}
+        searchValue={searchFilter}
+        onSearchChange={setSearchFilter}
+        searchPlaceholder="Filtrar na playlist..."
+      />
+
+      {/* Header Clean Unificado da Playlist (Seção 6.5.B) */}
+      <div
+        ref={heroHeaderRef}
+        className="!mt-0 flex flex-col sm:flex-row items-center sm:items-start gap-6 bg-gradient-to-r from-[var(--accent-subtle)] via-[#161824]/92 to-[#0e1017]/92 p-6 rounded-2xl border border-white/[0.08] shadow-xl"
+      >
+        <div className="w-36 h-36 sm:w-40 sm:h-40 rounded-2xl bg-[#161925] overflow-hidden shrink-0 shadow-2xl border border-white/[0.08] flex items-center justify-center">
           {playlist.artwork_url && !hasImageError ? (
             <img
               src={upgradeArtworkQuality(playlist.artwork_url)}
@@ -340,8 +386,10 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
               onError={() => setHasImageError(true)}
               className="w-full h-full object-cover"
             />
+          ) : playlist.id === "VLLM" ? (
+            <Flame className="w-14 h-14 text-orange-400" />
           ) : (
-            <Music className="w-14 h-14 text-white/50" />
+            <Music className="w-14 h-14 text-white/40" />
           )}
         </div>
 
@@ -354,7 +402,11 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                   : "text-white/50"
               }`}
             >
-              {playlist.id === "OFFLINE_DOWNLOADS" ? "Armazenamento Offline" : "Playlist"}
+              {playlist.id === "OFFLINE_DOWNLOADS"
+                ? "Armazenamento Offline"
+                : playlist.id === "VLLM"
+                ? "Playlist Automática"
+                : "Playlist"}
             </span>
           </div>
 
@@ -363,9 +415,9 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
           </h2>
 
           {/* Linha Única de Metadados Unificada sem duplicação de itens */}
-          <p className="text-xs text-[#8c91a4] truncate font-medium">
+          <p className="text-xs sm:text-sm text-[#8c91a4] truncate font-medium">
             {cleanAuthorSubtitle ? `${cleanAuthorSubtitle} • ` : ""}
-            {tracks.length} {tracks.length === 1 ? "música" : "músicas"}
+            {formatTrackCount(tracks.length)}
             {totalDurationText ? ` • ${totalDurationText}` : ""}
             {downloadedCount > 0 && !isAllDownloaded
               ? ` • ${downloadedCount} offline`
@@ -395,7 +447,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                     ? "Pausar playlist"
                     : "Reproduzir playlist"
                 }
-                className="bg-[var(--accent)] hover:opacity-90 active:scale-95 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider px-6 h-10 rounded-full shadow-lg shadow-[var(--accent-glow)]/30 flex items-center gap-2 transition-all cursor-pointer"
+                className="bg-[var(--accent)] hover:opacity-90 active:scale-95 disabled:opacity-50 text-white text-xs font-bold uppercase tracking-wider px-6 h-10 rounded-full shadow-lg shadow-[var(--accent-glow)]/30 flex items-center gap-2 transition-[transform,opacity,background-color,border-color,color] cursor-pointer"
               >
                 {isCurrentPlaylistPlaying && isPlaying && !isFilteringOrSorting ? (
                   <>
@@ -406,11 +458,42 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                   <>
                     <Play className="w-4 h-4 fill-current ml-0.5" />
                     {isFilteringOrSorting
-                      ? `Tocar Filtrada (${displayedTracks.length})`
+                      ? `Reproduzir (${displayedTracks.length})`
                       : "Reproduzir"}
                   </>
                 )}
               </button>
+
+              {/* Ação Secundária: Aleatório (unificada com Álbum e Artista — Seção 6.5.B) */}
+              {tracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleShuffleClick}
+                  disabled={displayedTracks.length === 0}
+                  title="Reproduzir playlist em ordem aleatória"
+                  aria-label="Reproduzir playlist aleatoriamente"
+                  className="w-10 h-10 flex items-center justify-center rounded-full bg-white/[0.04] hover:bg-white/[0.09] active:scale-95 border border-white/[0.08] text-white transition-[color,background-color,transform] cursor-pointer disabled:opacity-50"
+                >
+                  <Shuffle className="w-4 h-4" />
+                </button>
+              )}
+
+              {/* Ação Secundária: Fixar na Coleção (Seção 6.5.B) */}
+              {onTogglePin && playlist.id !== "OFFLINE_DOWNLOADS" && (
+                <button
+                  type="button"
+                  onClick={onTogglePin}
+                  title={isPinned ? "Desafixar playlist da barra lateral" : "Fixar playlist na barra lateral"}
+                  aria-label={isPinned ? "Desafixar playlist" : "Fixar playlist"}
+                  className={`w-10 h-10 flex items-center justify-center rounded-full active:scale-95 border transition-[color,background-color,border-color,transform] cursor-pointer ${
+                    isPinned
+                      ? "bg-[var(--accent-subtle)] border-[var(--accent-border)] text-[var(--accent-text)] shadow-sm"
+                      : "bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-[#c4c8d8] hover:text-white"
+                  }`}
+                >
+                  <Pin className={`w-4 h-4 ${isPinned ? "fill-current text-[var(--accent-text)]" : ""}`} />
+                </button>
+              )}
 
               {/* Ação Secundária: Download Offline (Somente-Ícone c/ Tooltip e Semântica) */}
               {tracks.length > 0 &&
@@ -445,7 +528,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                     onClick={onRemoveDownloadsWithFeedback}
                     title="Playlist baixada para reprodução offline (Clique para remover downloads do disco)"
                     aria-label="Remover downloads desta playlist"
-                    className="w-10 h-10 flex items-center justify-center bg-emerald-950/50 hover:bg-red-950/50 border border-emerald-500/35 hover:border-red-500/40 text-emerald-400 hover:text-red-400 rounded-full shadow-sm transition-all cursor-pointer group"
+                    className="w-10 h-10 flex items-center justify-center bg-emerald-950/50 hover:bg-red-950/50 border border-emerald-500/35 hover:border-red-500/40 text-emerald-400 hover:text-red-400 rounded-full shadow-sm transition-[transform,opacity,background-color,border-color,color] cursor-pointer group"
                   >
                     <Check className="w-4 h-4 group-hover:hidden" />
                     <Trash2 className="w-4 h-4 hidden group-hover:block" />
@@ -460,7 +543,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                         ? `Baixar as ${totalDownloadable - downloadedCount} músicas restantes para ouvir offline`
                         : "Baixar playlist para ouvir offline"
                     }
-                    className="w-10 h-10 flex items-center justify-center bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-[var(--accent-border)] text-[#c4c8d8] hover:text-white rounded-full transition-all cursor-pointer shadow-sm group"
+                    className="w-10 h-10 flex items-center justify-center bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-[var(--accent-border)] text-[#c4c8d8] hover:text-white rounded-full transition-[transform,opacity,background-color,border-color,color] cursor-pointer shadow-sm group"
                   >
                     <Download className="w-4 h-4 text-[var(--accent-text)] group-hover:scale-110 transition-transform" />
                   </button>
@@ -547,7 +630,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                     type="button"
                     onClick={() => setIsSortOpen((prev) => !prev)}
                     title="Ordenar músicas da playlist"
-                    className={`flex items-center gap-1.5 h-10 bg-[#181c28]/90 text-[#d1d5db] hover:text-white border rounded-xl px-3 text-xs font-medium transition-all cursor-pointer select-none ${
+                    className={`flex items-center gap-1.5 h-10 bg-[#181c28]/90 text-[#d1d5db] hover:text-white border rounded-xl px-3 text-xs font-medium transition-[transform,opacity,background-color,border-color,color] cursor-pointer select-none ${
                       isSortOpen
                         ? "border-[var(--accent)] shadow-md shadow-[var(--accent-glow)] bg-[#1e2334]"
                         : "border-[#272d40] hover:border-[#384056] hover:bg-[#1c202e]"
@@ -582,7 +665,7 @@ export const PlaylistDetailView = React.memo(function PlaylistDetailView({
                               setSortBy(opt.value);
                               setIsSortOpen(false);
                             }}
-                            className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer text-left ${
+                            className={`flex items-center justify-between gap-3 px-3 py-1.5 rounded-xl text-xs font-medium transition-[transform,opacity,background-color,border-color,color] cursor-pointer text-left ${
                               isSelected
                                 ? "bg-[var(--accent-subtle)] text-white border border-[var(--accent-border)] font-semibold shadow-sm"
                                 : "text-[#c4c8d8] hover:text-white hover:bg-white/5 border border-transparent"

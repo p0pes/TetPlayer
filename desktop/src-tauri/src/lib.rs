@@ -97,13 +97,116 @@ static FULLSCREEN_ACTIVE: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 struct SavedWindowFullscreenState {
     was_maximized: bool,
-    rect: (i32, i32, i32, i32),
     style: isize,
+    pos: (i32, i32),
+    size: (u32, u32),
 }
 
 #[cfg(target_os = "windows")]
 static SAVED_FULLSCREEN_STATE: OnceLock<Mutex<Option<SavedWindowFullscreenState>>> =
     OnceLock::new();
+
+#[cfg(target_os = "windows")]
+mod win_taskbar_fs {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::HWND;
+
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    // CLSID_TaskbarList = {56FDF344-FD6D-11d0-958A-006097C9A090}
+    const CLSID_TASKBAR_LIST: Guid = Guid {
+        data1: 0x56FDF344,
+        data2: 0xFD6D,
+        data3: 0x11D0,
+        data4: [0x95, 0x8A, 0x00, 0x60, 0x97, 0xC9, 0xA0, 0x90],
+    };
+
+    // IID_ITaskbarList2 = {602D4995-B13A-429b-A66E-1935E44F4317}
+    const IID_ITASKBAR_LIST2: Guid = Guid {
+        data1: 0x602D4995,
+        data2: 0xB13A,
+        data3: 0x429B,
+        data4: [0xA6, 0x6E, 0x19, 0x35, 0xE4, 0x4F, 0x43, 0x17],
+    };
+
+    const CLSCTX_INPROC_SERVER: u32 = 0x1;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const RPC_E_CHANGED_MODE: i32 = 0x80010106u32 as i32;
+
+    #[repr(C)]
+    struct ITaskbarList2Vtbl {
+        query_interface: unsafe extern "system" fn(*mut c_void, *const Guid, *mut *mut c_void) -> i32,
+        add_ref: unsafe extern "system" fn(*mut c_void) -> u32,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        hr_init: unsafe extern "system" fn(*mut c_void) -> i32,
+        add_tab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        delete_tab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        activate_tab: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        set_active_alt: unsafe extern "system" fn(*mut c_void, HWND) -> i32,
+        mark_fullscreen_window: unsafe extern "system" fn(*mut c_void, HWND, i32) -> i32,
+    }
+
+    #[repr(C)]
+    struct ITaskbarList2 {
+        lp_vtbl: *const ITaskbarList2Vtbl,
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(pv_reserved: *const c_void, dw_co_init: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            rclsid: *const Guid,
+            p_unk_outer: *mut c_void,
+            dw_cls_context: u32,
+            riid: *const Guid,
+            ppv: *mut *mut c_void,
+        ) -> i32;
+    }
+
+    /// Notifica explicitamente o Shell do Windows (`Explorer` / `Shell_TrayWnd`) via `ITaskbarList2::MarkFullscreenWindow`
+    /// para ocultar a barra de tarefas atrás de janelas `decorations: false` + `transparent: true` (Item #06).
+    pub fn mark_fullscreen(hwnd: HWND, fullscreen: bool) {
+        if hwnd == (0 as HWND) {
+            return;
+        }
+        unsafe {
+            let hr_com = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED);
+            let should_uninit = hr_com >= 0;
+            if hr_com >= 0 || hr_com == RPC_E_CHANGED_MODE {
+                let mut obj: *mut c_void = std::ptr::null_mut();
+                let hr = CoCreateInstance(
+                    &CLSID_TASKBAR_LIST,
+                    std::ptr::null_mut(),
+                    CLSCTX_INPROC_SERVER,
+                    &IID_ITASKBAR_LIST2,
+                    &mut obj,
+                );
+                if hr >= 0 && !obj.is_null() {
+                    let iface = obj as *mut ITaskbarList2;
+                    let vtbl = &*(*iface).lp_vtbl;
+                    if (vtbl.hr_init)(obj) >= 0 {
+                        let _ = (vtbl.mark_fullscreen_window)(
+                            obj,
+                            hwnd,
+                            if fullscreen { 1 } else { 0 },
+                        );
+                    }
+                    let _ = (vtbl.release)(obj);
+                }
+            }
+            if should_uninit {
+                CoUninitialize();
+            }
+        }
+    }
+}
 
 #[tauri::command]
 fn get_auth_status(state: State<'_, AppState>) -> PublicAuthStatus {
@@ -1132,120 +1235,193 @@ fn is_window_maximized(window: tauri::Window) -> bool {
 fn set_window_fullscreen(window: tauri::Window, fullscreen: bool) -> bool {
     #[cfg(target_os = "windows")]
     {
-        use windows_sys::Win32::Foundation::{HWND, RECT};
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
-            HWND_NOTOPMOST, HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOOWNERZORDER,
-            SWP_NOSIZE, SWP_SHOWWINDOW, WS_BORDER, WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZE,
-            WS_THICKFRAME,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, HWND_NOTOPMOST,
+            HWND_TOPMOST, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER,
+            SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WS_CAPTION, WS_MAXIMIZE, WS_THICKFRAME,
         };
 
         let saved_store = SAVED_FULLSCREEN_STATE.get_or_init(|| Mutex::new(None));
 
         if fullscreen {
-            let was_already_fs = FULLSCREEN_ACTIVE.load(Ordering::SeqCst);
-            let was_maximized = window.is_maximized().unwrap_or(false);
-
-            if !was_already_fs {
+            if FULLSCREEN_ACTIVE.swap(true, Ordering::SeqCst) {
                 if let Ok(hwnd) = window.hwnd() {
-                    let hwnd_raw = hwnd.0 as HWND;
-                    let mut rect = RECT {
-                        left: 0,
-                        top: 0,
-                        right: 1050,
-                        bottom: 720,
-                    };
-                    let style = unsafe {
-                        let _ = GetWindowRect(hwnd_raw, &mut rect);
-                        GetWindowLongPtrW(hwnd_raw, GWL_STYLE)
-                    };
-                    let w = (rect.right - rect.left).max(800);
-                    let h = (rect.bottom - rect.top).max(550);
-                    if let Ok(mut guard) = saved_store.lock() {
-                        *guard = Some(SavedWindowFullscreenState {
-                            was_maximized,
-                            rect: (rect.left, rect.top, w, h),
-                            style,
-                        });
+                    win_taskbar_fs::mark_fullscreen(hwnd.0 as HWND, true);
+                }
+                return true;
+            }
+
+            let was_maximized = window.is_maximized().unwrap_or(false);
+            let saved_pos = window
+                .outer_position()
+                .map(|p| (p.x, p.y))
+                .unwrap_or((100, 100));
+            let saved_size = window
+                .outer_size()
+                .map(|s| (s.width.max(800), s.height.max(550)))
+                .unwrap_or((1050, 720));
+            let hwnd_opt = window.hwnd().ok().map(|h| h.0 as HWND);
+            let saved_style = hwnd_opt
+                .map(|h| unsafe { GetWindowLongPtrW(h, GWL_STYLE) })
+                .unwrap_or(0);
+
+            if let Ok(mut guard) = saved_store.lock() {
+                *guard = Some(SavedWindowFullscreenState {
+                    was_maximized,
+                    style: saved_style,
+                    pos: saved_pos,
+                    size: saved_size,
+                });
+            }
+
+            // 1. Limpa WS_MAXIMIZE / WS_CAPTION / WS_THICKFRAME com SWP_FRAMECHANGED ANTES de entrar em fullscreen
+            //    e desativa cantos arredondados via DWM sem chamar unmaximize() (zero flicker).
+            if let Some(hwnd_raw) = hwnd_opt {
+                unsafe {
+                    let corner_pref: u32 = 1; // DWMWCP_DONOTROUND
+                    let _ = DwmSetWindowAttribute(
+                        hwnd_raw,
+                        33,
+                        &corner_pref as *const _ as *const _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
+
+                    let clean_mask = !((WS_MAXIMIZE | WS_CAPTION | WS_THICKFRAME) as isize);
+                    let next_style = saved_style & clean_mask;
+                    if next_style != saved_style {
+                        let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, next_style);
+                        let _ = SetWindowPos(
+                            hwnd_raw,
+                            0 as HWND,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE
+                                | SWP_NOSIZE
+                                | SWP_NOZORDER
+                                | SWP_NOOWNERZORDER
+                                | SWP_NOACTIVATE
+                                | SWP_FRAMECHANGED,
+                        );
                     }
                 }
             }
 
-            if was_maximized {
-                let _ = window.unmaximize();
-            }
-
-            configure_window_dwm_frame(&window, true);
+            // 2. Ativa fullscreen Tauri e posiciona exatamente sobre 100% da área física do monitor
             let _ = window.set_fullscreen(true);
 
-            // Em janelas borderless + transparent:true no Windows 10/11, força cobertura total
-            // sobre a área física do monitor (incluindo a barra de tarefas do Windows).
-            if let (Ok(hwnd), Ok(Some(monitor))) = (window.hwnd(), window.current_monitor()) {
-                let hwnd_raw = hwnd.0 as HWND;
+            if let Ok(Some(monitor)) = window.current_monitor() {
                 let mon_pos = monitor.position();
                 let mon_size = monitor.size();
-                unsafe {
-                    let cur_style = GetWindowLongPtrW(hwnd_raw, GWL_STYLE);
-                    let strip_mask = (WS_CAPTION
-                        | WS_THICKFRAME
-                        | WS_MAXIMIZE
-                        | WS_BORDER
-                        | WS_DLGFRAME) as isize;
-                    let fs_style = cur_style & !strip_mask;
-                    let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, fs_style);
-                    let _ = SetWindowPos(
-                        hwnd_raw,
-                        HWND_TOPMOST,
-                        mon_pos.x,
-                        mon_pos.y,
-                        mon_size.width as i32,
-                        mon_size.height as i32,
-                        SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
-                    );
+
+                let _ = window.set_position(tauri::Position::Physical(
+                    tauri::PhysicalPosition {
+                        x: mon_pos.x,
+                        y: mon_pos.y,
+                    },
+                ));
+                let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize {
+                    width: mon_size.width,
+                    height: mon_size.height,
+                }));
+
+                if let Some(hwnd_raw) = hwnd_opt {
+                    unsafe {
+                        let cur = GetWindowLongPtrW(hwnd_raw, GWL_STYLE);
+                        let clean_mask = !((WS_MAXIMIZE | WS_CAPTION | WS_THICKFRAME) as isize);
+                        if (cur & !clean_mask) != 0 {
+                            let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, cur & clean_mask);
+                        }
+                        let _ = SetWindowPos(
+                            hwnd_raw,
+                            HWND_TOPMOST,
+                            mon_pos.x,
+                            mon_pos.y,
+                            mon_size.width as i32,
+                            mon_size.height as i32,
+                            SWP_FRAMECHANGED | SWP_NOOWNERZORDER | SWP_SHOWWINDOW,
+                        );
+                    }
                 }
             }
 
             let _ = window.set_always_on_top(true);
-            FULLSCREEN_ACTIVE.store(true, Ordering::SeqCst);
+            if let Some(hwnd_raw) = hwnd_opt {
+                win_taskbar_fs::mark_fullscreen(hwnd_raw, true);
+            }
+            let _ = window.set_focus();
             return true;
         } else {
-            FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
+            if !FULLSCREEN_ACTIVE.swap(false, Ordering::SeqCst)
+                && !window.is_fullscreen().unwrap_or(false)
+            {
+                return false;
+            }
+
+            let hwnd_opt = window.hwnd().ok().map(|h| h.0 as HWND);
+            if let Some(hwnd_raw) = hwnd_opt {
+                win_taskbar_fs::mark_fullscreen(hwnd_raw, false);
+            }
+
             let _ = window.set_always_on_top(false);
             let _ = window.set_fullscreen(false);
 
-            let restored = saved_store.lock().ok().and_then(|mut g| g.take());
-            if let (Ok(hwnd), Some(saved)) = (window.hwnd(), restored) {
-                let hwnd_raw = hwnd.0 as HWND;
+            let saved = saved_store.lock().ok().and_then(|mut g| g.take());
+
+            if let Some(hwnd_raw) = hwnd_opt {
                 unsafe {
-                    let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, saved.style);
-                    if saved.was_maximized {
-                        let _ = SetWindowPos(
-                            hwnd_raw,
-                            HWND_NOTOPMOST,
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                        );
-                    } else {
-                        let _ = SetWindowPos(
-                            hwnd_raw,
-                            HWND_NOTOPMOST,
-                            saved.rect.0,
-                            saved.rect.1,
-                            saved.rect.2,
-                            saved.rect.3,
-                            SWP_FRAMECHANGED | SWP_SHOWWINDOW,
-                        );
+                    if let Some(ref s) = saved {
+                        if s.style != 0 {
+                            let base_style = s.style & !(WS_MAXIMIZE as isize);
+                            let _ = SetWindowLongPtrW(hwnd_raw, GWL_STYLE, base_style);
+                        }
                     }
-                }
-                if saved.was_maximized {
-                    let _ = window.maximize();
+                    let _ = SetWindowPos(
+                        hwnd_raw,
+                        HWND_NOTOPMOST,
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE
+                            | SWP_NOSIZE
+                            | SWP_NOOWNERZORDER
+                            | SWP_NOACTIVATE
+                            | SWP_FRAMECHANGED,
+                    );
+
+                    let corner_pref: u32 = 2; // DWMWCP_ROUND
+                    let _ = DwmSetWindowAttribute(
+                        hwnd_raw,
+                        33,
+                        &corner_pref as *const _ as *const _,
+                        std::mem::size_of::<u32>() as u32,
+                    );
                 }
             }
 
-            configure_window_dwm_frame(&window, false);
+            if let Some(saved) = saved {
+                if saved.was_maximized {
+                    if !window.is_maximized().unwrap_or(false) {
+                        let _ = window.maximize();
+                    }
+                } else {
+                    let _ = window.set_size(tauri::Size::Physical(tauri::PhysicalSize {
+                        width: saved.size.0,
+                        height: saved.size.1,
+                    }));
+                    let _ = window.set_position(tauri::Position::Physical(
+                        tauri::PhysicalPosition {
+                            x: saved.pos.0,
+                            y: saved.pos.1,
+                        },
+                    ));
+                }
+            }
+
             return false;
         }
     }
@@ -2184,11 +2360,7 @@ pub fn run() {
                                 if let Ok(is_visible) = window.is_visible() {
                                     if is_visible {
                                         MAIN_WINDOW_SHOWN.store(true, Ordering::SeqCst);
-                                        if FULLSCREEN_ACTIVE.load(Ordering::SeqCst) {
-                                            FULLSCREEN_ACTIVE.store(false, Ordering::SeqCst);
-                                            let _ = window.set_always_on_top(false);
-                                            let _ = window.set_fullscreen(false);
-                                        }
+                                        exit_fullscreen_if_active(&window.as_ref().window());
                                         cancel_peek_cursor_watcher();
                                         cancel_docked_cursor_watcher();
                                         cancel_drag_and_snap();
@@ -2241,28 +2413,11 @@ pub fn run() {
                 if let tauri::WindowEvent::Focused(focused) = event {
                     let _ = window.set_always_on_top(*focused);
                     #[cfg(target_os = "windows")]
-                    if *focused {
-                        use windows_sys::Win32::Foundation::HWND;
-                        use windows_sys::Win32::UI::WindowsAndMessaging::{
-                            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-                        };
-                        if let (Ok(hwnd), Ok(Some(monitor))) =
-                            (window.hwnd(), window.current_monitor())
-                        {
-                            let mon_pos = monitor.position();
-                            let mon_size = monitor.size();
-                            unsafe {
-                                let _ = SetWindowPos(
-                                    hwnd.0 as HWND,
-                                    HWND_TOPMOST,
-                                    mon_pos.x,
-                                    mon_pos.y,
-                                    mon_size.width as i32,
-                                    mon_size.height as i32,
-                                    SWP_SHOWWINDOW | SWP_NOACTIVATE,
-                                );
-                            }
-                        }
+                    if let Ok(hwnd) = window.hwnd() {
+                        win_taskbar_fs::mark_fullscreen(
+                            hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                            *focused,
+                        );
                     }
                 }
             }

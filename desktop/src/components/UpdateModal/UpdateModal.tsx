@@ -9,6 +9,7 @@ import {
   openReleasePage,
 } from "../../services/updater";
 import { useModalAnimation } from "../../hooks/useModalAnimation";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 
 interface UpdateModalProps {
   updateInfo: UpdateInfo;
@@ -18,6 +19,9 @@ interface UpdateModalProps {
 export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose }) => {
   const [installProgress, setInstallProgress] = useState<UpdateProgress | null>(null);
   const backdropMouseDownRef = useRef(false);
+  const modalCardRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(true, modalCardRef);
 
   const { shouldRender, requestClose, backdropClassName, modalClassName } =
     useModalAnimation(true, onClose, 140);
@@ -75,14 +79,21 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
         }
         backdropMouseDownRef.current = false;
       }}
-      className={`fixed inset-0 z-[70] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md select-none cursor-pointer ${backdropClassName}`}
+      className={`fixed inset-0 z-[70] flex items-center justify-center p-4 bg-[#05060b]/86 backdrop-blur-xs select-none cursor-pointer ${backdropClassName}`}
     >
       <div
+        ref={modalCardRef}
         onClick={(e) => e.stopPropagation()}
-        className={`relative w-full max-w-md bg-[#13151f] border border-white/10 rounded-2xl shadow-2xl shadow-indigo-950/30 overflow-hidden text-[#e0e2ec] cursor-default ${modalClassName}`}
+        className={`relative w-full max-w-md bg-[#13151f] border border-white/10 rounded-2xl shadow-2xl overflow-hidden text-[#e0e2ec] cursor-default ${modalClassName}`}
       >
-        {/* Glow de destaque no topo */}
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-3/4 h-24 bg-gradient-to-b from-indigo-500/25 via-purple-500/10 to-transparent blur-xl pointer-events-none" />
+        {/* Glow de destaque no topo via radial-gradient puro */}
+        <div
+          aria-hidden="true"
+          className="absolute top-0 inset-x-0 h-28 pointer-events-none opacity-35"
+          style={{
+            background: "radial-gradient(ellipse at 50% 0%, var(--accent-glow) 0%, transparent 72%)",
+          }}
+        />
 
         {/* Botão fechar (oculto durante instalação) */}
         {!isUpdating && (
@@ -217,7 +228,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ updateInfo, onClose })
                   <button
                     type="button"
                     onClick={handleUpdateClick}
-                    className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-gradient-to-r from-indigo-500 hover:from-indigo-600 to-purple-600 hover:to-purple-700 rounded-xl shadow-lg shadow-indigo-500/25 hover:shadow-indigo-500/40 transition-all cursor-pointer"
+                    className="flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:opacity-90 rounded-xl shadow-lg shadow-[var(--accent-glow)]/30 transition-opacity cursor-pointer"
                   >
                     <Download size={14} />
                     <span>Atualizar Agora</span>

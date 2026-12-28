@@ -154,9 +154,9 @@ export const AlbumCard = React.memo(function AlbumCard({
             }}
             title={isPinned ? "Desafixar álbum do topo" : "Fixar álbum no topo"}
             aria-label={isPinned ? `Desafixar ${album.title}` : `Fixar ${album.title}`}
-            className={`absolute top-2 right-2 z-10 p-2 rounded-full backdrop-blur-md transition-all cursor-pointer ${isPinned
+            className={`absolute top-2 right-2 z-10 p-2 rounded-full backdrop-blur-md transition-[opacity,background-color,color] cursor-pointer ${isPinned
                 ? "bg-[var(--accent)] text-white shadow-lg shadow-[var(--accent-glow)] opacity-100"
-                : "bg-black/60 text-zinc-300 hover:text-white hover:bg-black/80 opacity-0 group-hover:opacity-100"
+                : "bg-black/60 text-zinc-300 hover:text-white hover:bg-black/80 opacity-0 group-hover:opacity-100 focus:opacity-100"
               }`}
           >
             <Pin className={`w-3.5 h-3.5 ${isPinned ? "fill-current" : ""}`} />
@@ -176,9 +176,9 @@ export const AlbumCard = React.memo(function AlbumCard({
               : `Reproduzir álbum ${album.title}`
           }
           className={`absolute bottom-2.5 right-2.5 ${isCompact ? "w-8 h-8" : "w-10 h-10"
-            } rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-all duration-200 z-10 cursor-pointer ${isActivePlaying
+            } rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 z-10 cursor-pointer ${isActivePlaying
               ? "opacity-100 translate-y-0"
-              : "opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0"
+              : "opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 focus:opacity-100 focus:translate-y-0"
             }`}
         >
           {isActivePlaying && isPlaying ? (

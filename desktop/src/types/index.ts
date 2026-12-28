@@ -89,6 +89,23 @@ export interface ArtistStat {
   track_count: number;
 }
 
+export interface ListeningPeriodStat {
+  id: "dawn" | "morning" | "afternoon" | "night" | string;
+  label: string;
+  range_label: string;
+  play_count: number;
+  share_percent: number;
+  peak_hour: number;
+}
+
+export interface ListeningMilestone {
+  id: string;
+  kind: "fan" | "repeat" | "streak" | "explorer" | "marathon" | string;
+  title: string;
+  subtitle: string;
+  badge: string;
+}
+
 export interface PlaybackStats {
   total_plays: number;
   total_time_seconds: number;
@@ -97,6 +114,12 @@ export interface PlaybackStats {
   top_tracks: TrackStat[];
   top_artists: ArtistStat[];
   recent_tracks: TrackStat[];
+  favorite_period?: ListeningPeriodStat | null;
+  active_days?: number;
+  current_streak_days?: number;
+  longest_streak_days?: number;
+  period_discovery?: TrackStat | null;
+  milestones?: ListeningMilestone[];
 }
 
 export type RepeatMode = "off" | "all" | "one";

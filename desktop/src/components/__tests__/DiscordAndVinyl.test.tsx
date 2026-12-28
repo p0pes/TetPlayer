@@ -159,7 +159,7 @@ describe("DiscordRpcService (Item 6.1), MotionCover Limpo & VinylStage Imersivo 
     );
 
     expect(screen.getByText("ミステリー - Mystery")).toBeInTheDocument();
-    expect(screen.getByText("33.3 RPM LOCKED")).toBeInTheDocument();
+    expect(screen.getByText("33,3 RPM TRAVADO")).toBeInTheDocument();
 
     // Em 50% da música (100/200s), o braço fica no meio dos sulcos (~26.75deg)
     const tonearm = screen.getByTestId("vinyl-stage-tonearm");
@@ -194,7 +194,7 @@ describe("DiscordRpcService (Item 6.1), MotionCover Limpo & VinylStage Imersivo 
         onCloseDrawer={onClose}
       />
     );
-    expect(screen.getByText("STANDBY")).toBeInTheDocument();
+    expect(screen.getByText("EM ESPERA")).toBeInTheDocument();
     expect(screen.getByTestId("vinyl-stage-tonearm")).toHaveAttribute("data-arm-angle", "1.50");
   });
 
@@ -264,7 +264,7 @@ describe("DiscordRpcService (Item 6.1), MotionCover Limpo & VinylStage Imersivo 
     // Arrasto horário de 90° em torno do centro (100, 100): (200, 100) -> (100, 200) = +9s (36s/volta)
     fireEvent.pointerDown(disc, { button: 0, pointerId: 7, clientX: 200, clientY: 100 });
     fireEvent.pointerMove(disc, { pointerId: 7, clientX: 100, clientY: 200 });
-    expect(screen.getByTestId("vinyl-scrub-cue-badge")).toHaveTextContent("CUE 1:49");
+    expect(screen.getByTestId("vinyl-scrub-cue-badge")).toHaveTextContent("POS 1:49");
     fireEvent.pointerUp(disc, { pointerId: 7, clientX: 100, clientY: 200 });
 
     expect(togglePlayPauseMock).not.toHaveBeenCalled();

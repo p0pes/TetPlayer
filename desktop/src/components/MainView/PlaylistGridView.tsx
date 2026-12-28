@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { Loader2, Flame, ListMusic, Pin, Play, Pause, Plus, AlertCircle, RefreshCw } from "lucide-react";
 import { Playlist } from "../../types";
+import { formatPlaylistSubtitle } from "../../utils/formatters";
 import { upgradeArtworkQuality } from "../../utils/artwork";
 import { GridDensity } from "./AlbumCard";
 import { triggerCollectionContextMenu } from "../ContextMenu/CollectionContextMenu";
@@ -23,6 +24,7 @@ interface PlaylistGridViewProps {
   sortBy?: LibrarySortOption;
   density?: GridDensity;
   hideHeader?: boolean;
+  hideCreateCard?: boolean;
   error?: string | null;
   onRetry?: () => void;
 }
@@ -132,7 +134,11 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
           : "border-[#1d212e] hover:border-[var(--accent-border)]"
       }`}
     >
-      <div className="relative w-full aspect-square rounded-xl overflow-hidden shadow-md flex items-center justify-center bg-gradient-to-br from-indigo-700 via-purple-800 to-pink-700 border border-white/5 group-hover:border-[var(--accent-border)]/50 transition-colors duration-200">
+      <div className={`relative w-full aspect-square rounded-xl overflow-hidden shadow-md flex items-center justify-center ${
+        isLiked
+          ? "bg-gradient-to-br from-[#1d1822] via-[#151824] to-[#0f111a]"
+          : "bg-[#161925]"
+      } border border-white/5 group-hover:border-[var(--accent-border)]/50 transition-colors duration-200`}>
         {pl.artwork_url && !hasImageError ? (
           <img
             src={upgradeArtworkQuality(pl.artwork_url, undefined, "card")}
@@ -147,9 +153,9 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
             }`}
           />
         ) : isLiked ? (
-          <Flame className={isCompact ? "w-10 h-10 text-[var(--accent-text)]" : "w-14 h-14 text-[var(--accent-text)]"} />
+          <Flame className={isCompact ? "w-10 h-10 text-orange-400" : "w-14 h-14 text-orange-400"} />
         ) : (
-          <ListMusic className={isCompact ? "w-9 h-9 text-white/50" : "w-12 h-12 text-white/50"} />
+          <ListMusic className={isCompact ? "w-9 h-9 text-white/40" : "w-12 h-12 text-white/40"} />
         )}
 
         {/* Indicador de Onda Sonora quando a playlist está em reprodução */}
@@ -173,10 +179,10 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
           }}
           title={isPinned ? "Desafixar playlist do topo" : "Fixar playlist no topo"}
           aria-label={isPinned ? `Desafixar ${pl.title}` : `Fixar ${pl.title}`}
-          className={`absolute top-2 right-2 z-10 p-2 rounded-full backdrop-blur-md transition-all cursor-pointer ${
+          className={`absolute top-2 right-2 z-10 p-2 rounded-full backdrop-blur-md transition-[opacity,background-color,color] cursor-pointer ${
             isPinned
               ? "bg-[var(--accent)] text-white shadow-lg shadow-[var(--accent-glow)] opacity-100"
-              : "bg-black/60 text-zinc-300 hover:text-white hover:bg-black/80 opacity-0 group-hover:opacity-100"
+              : "bg-black/60 text-zinc-300 hover:text-white hover:bg-black/80 opacity-0 group-hover:opacity-100 focus:opacity-100"
           }`}
         >
           <Pin className={`w-3.5 h-3.5 ${isPinned ? "fill-current" : ""}`} />
@@ -201,10 +207,10 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
           }
           className={`absolute bottom-2.5 right-2.5 ${
             isCompact ? "w-8 h-8" : "w-10 h-10"
-          } rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-all duration-200 z-10 cursor-pointer ${
+          } rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg shadow-black/50 hover:scale-105 active:scale-95 transition-[transform,opacity] duration-200 z-10 cursor-pointer ${
             isActivePlaying
               ? "opacity-100 translate-y-0"
-              : "opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0"
+              : "opacity-0 translate-y-2 group-hover:opacity-100 group-hover:translate-y-0 focus:opacity-100 focus:translate-y-0"
           }`}
         >
           {isActivePlaying && isPlaying ? (
@@ -236,7 +242,7 @@ const PlaylistCardItem = React.memo(function PlaylistCardItem({
             </span>
           )}
           <p className="text-[11px] text-[#8c91a4] truncate font-medium">
-            {pl.subtitle || pl.track_count || "Playlist"}
+            {formatPlaylistSubtitle(pl)}
           </p>
         </div>
       </div>
@@ -260,6 +266,7 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
   sortBy = "recent",
   density = "comfortable",
   hideHeader = false,
+  hideCreateCard = false,
   error,
   onRetry,
 }: PlaylistGridViewProps) {
@@ -332,7 +339,7 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
             <button
               type="button"
               onClick={onCreatePlaylist}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 text-xs font-semibold cursor-pointer transition-all shadow-lg shadow-[var(--accent-glow)]"
+              className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--accent-subtle)] border border-[var(--accent-border)] text-[var(--accent-text)] hover:opacity-90 text-xs font-semibold cursor-pointer transition-opacity shadow-lg shadow-[var(--accent-glow)]"
             >
               <Plus className="w-4 h-4" />
               <span>Nova Playlist</span>
@@ -380,19 +387,19 @@ export const PlaylistGridView = React.memo(function PlaylistGridView({
         </div>
       ) : (
         <div className={gridClasses}>
-          {/* Card Criar Nova Playlist (exibido quando não há filtro de busca ativo) */}
-          {onCreatePlaylist && !searchQuery.trim() && (
+          {/* Card Criar Nova Playlist (oculto na Visão Geral unificada para evitar card vazio ocupando o 1º slot — Seção 6.5.C) */}
+          {onCreatePlaylist && !hideCreateCard && !searchQuery.trim() && (
             <div
               onClick={onCreatePlaylist}
               className={`bg-[#12141c]/50 hover:bg-[#171a24] ${
                 isCompact ? "p-2.5 rounded-xl" : "p-3.5 rounded-2xl"
-              } border border-dashed border-[#272d40] hover:border-[var(--accent)] transition-all group cursor-pointer flex flex-col justify-between`}
+              } border border-dashed border-[#272d40] hover:border-[var(--accent)] transition-colors group cursor-pointer flex flex-col justify-between`}
             >
               <div className="relative w-full aspect-square rounded-xl mb-2.5 flex flex-col items-center justify-center bg-white/[0.02] group-hover:bg-[var(--accent-subtle)] border border-white/5 transition-colors">
                 <div
                   className={`${
                     isCompact ? "w-9 h-9" : "w-12 h-12"
-                  } rounded-full bg-white/5 group-hover:bg-[var(--accent)] text-[#8c91a4] group-hover:text-white flex items-center justify-center transition-all group-hover:scale-110 shadow-lg`}
+                  } rounded-full bg-white/5 group-hover:bg-[var(--accent)] text-[#8c91a4] group-hover:text-white flex items-center justify-center transition-[transform,background-color,color] group-hover:scale-110 shadow-lg`}
                 >
                   <Plus className={isCompact ? "w-4 h-4" : "w-6 h-6"} />
                 </div>

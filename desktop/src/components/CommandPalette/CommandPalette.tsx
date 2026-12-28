@@ -20,6 +20,7 @@ import {
 import { Playlist, Album } from "../../types";
 import { upgradeArtworkQuality, handleArtworkError } from "../../utils/artwork";
 import { NetworkService, useNetworkStatus } from "../../services/network";
+import { useFocusTrap } from "../../hooks/useFocusTrap";
 
 export interface CommandPaletteProps {
   isOpen: boolean;
@@ -108,6 +109,9 @@ function CommandPaletteContent({
   const { isSimulatedOffline } = useNetworkStatus();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const dialogCardRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(true, dialogCardRef);
 
   useEffect(() => {
     const rafId = requestAnimationFrame(() => {
@@ -354,11 +358,12 @@ function CommandPaletteContent({
       aria-label="Paleta de Comandos Rápidos"
       onClick={onClose}
       onKeyDown={handleKeyDown}
-      className="fixed inset-0 z-[90] bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4 animate-backdrop-in select-none"
+      className="fixed inset-0 z-[90] bg-[#05060b]/86 backdrop-blur-xs flex items-start justify-center pt-[12vh] px-4 animate-backdrop-in select-none"
     >
       <div
+        ref={dialogCardRef}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl bg-[#111420]/95 backdrop-blur-2xl border border-[#272c3f] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[72vh]"
+        className="w-full max-w-xl bg-[#111420] border border-[#272c3f] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[72vh]"
       >
         {/* Barra de Pesquisa Spotlight */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-[#1f2436]">
@@ -366,6 +371,13 @@ function CommandPaletteContent({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={entries.length > 0}
+            aria-controls="command-palette-listbox"
+            aria-activedescendant={
+              entries[selectedIndex] ? `cmd-opt-${entries[selectedIndex].id}` : undefined
+            }
+            aria-autocomplete="list"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Ir para playlist, álbum, buscar no YouTube Music ou executar ação..."
@@ -389,6 +401,9 @@ function CommandPaletteContent({
 
         {/* Lista de Resultados e Comandos */}
         <div
+          id="command-palette-listbox"
+          role="listbox"
+          aria-label="Resultados e comandos disponíveis"
           ref={listRef}
           className="flex-1 overflow-y-auto p-2 space-y-1"
         >
@@ -402,6 +417,9 @@ function CommandPaletteContent({
               return (
                 <div
                   key={entry.id}
+                  id={`cmd-opt-${entry.id}`}
+                  role="option"
+                  aria-selected={isSelected}
                   data-cmd-idx={idx}
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => executeEntry(entry)}
